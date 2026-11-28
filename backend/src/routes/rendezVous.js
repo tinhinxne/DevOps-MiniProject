@@ -46,7 +46,7 @@ const sortie = (r) => ({
 router.get('/', async (req, res) => {
   const client = await pool.connect();
   try {
-    const patientId = await patientAutorise(client, req.userId, req.query.patientId);
+    const patientId = await patientAutorise(client, req.userId, req.query.patientId, req.role);
     if (!patientId) return refuse(res);
     const { rows } = await client.query(
       `${SELECT_RDV} WHERE r.patient_id = $1 ORDER BY r.date_rdv`, [patientId]);
@@ -62,7 +62,7 @@ router.get('/', async (req, res) => {
 router.get('/prochain', async (req, res) => {
   const client = await pool.connect();
   try {
-    const patientId = await patientAutorise(client, req.userId, req.query.patientId);
+    const patientId = await patientAutorise(client, req.userId, req.query.patientId, req.role);
     if (!patientId) return refuse(res);
     const { rows } = await client.query(
       `${SELECT_RDV} WHERE r.patient_id = $1 AND r.date_rdv > now()
@@ -120,7 +120,7 @@ router.post('/', async (req, res) => {
 
   const client = await pool.connect();
   try {
-    const patientId = await patientAutorise(client, req.userId, b.patientId);
+    const patientId = await patientAutorise(client, req.userId, b.patientId, req.role);
     if (!patientId) return refuse(res);
 
     // Médecin : on le retrouve chez ce patient, sinon on le crée

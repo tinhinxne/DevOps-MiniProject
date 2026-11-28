@@ -2,6 +2,7 @@ const express = require('express');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const pool = require('../db');
+const requireAuth = require('../middleware/auth');
 const { validatePatients, addPatientsSuivis, listPatientsSuivis } = require('../lib/patients');
 
 const router = express.Router();
@@ -10,7 +11,7 @@ const ROLES = ['PATIENT', 'AIDANT'];
 if (!process.env.JWT_SECRET) console.warn('⚠️  JWT_SECRET manquant dans les variables d’environnement');
 
 const fail = (res, status, code, error) => res.status(status).json({ code, error });
-const signToken = (id) => jwt.sign({ sub: id }, process.env.JWT_SECRET, { expiresIn: '30d' });
+const signToken = (id, role) => jwt.sign({ sub: id, role }, process.env.JWT_SECRET, { expiresIn: '30d' });
 const publicUser = (u) => ({ id: u.id, nom_util: u.nom_util, prenom: u.prenom, email: u.email });
 
 // id de la fiche patient liée à un utilisateur (undefined si aucune)
@@ -103,7 +104,7 @@ router.post('/register', async (req, res) => {
     await client.query('COMMIT');
     return res
       .status(201)
-      .json({ token: signToken(user.id), user: publicUser(user), role, patientId, patients: suivis });
+      .json({ token: signToken(user.id, role), user: publicUser(user), role, patientId, patients: suivis });
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
     if (err.code === '23505') {
@@ -148,7 +149,7 @@ router.post('/login', async (req, res) => {
     }
     const patients = role === 'AIDANT' ? await listPatientsSuivis(pool, user.id) : undefined;
     const patientId = role === 'PATIENT' ? await patientIdDe(pool, user.id) : undefined;
-    return res.json({ token: signToken(user.id), user: publicUser(user), roles, role, patientId, patients });
+    return res.json({ token: signToken(user.id, role), user: publicUser(user), roles, role, patientId, patients });
   } catch (err) {
     console.error('login error:', err.message);
     return fail(res, 500, 'ERREUR_SERVEUR', 'Erreur serveur');
@@ -203,13 +204,40 @@ router.post('/add-role', async (req, res) => {
 
     return res
       .status(201)
-      .json({ token: signToken(user.id), user: publicUser(user), role, patientId, patients: suivis });
+      .json({ token: signToken(user.id, role), user: publicUser(user), role, patientId, patients: suivis });
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
     console.error('add-role error:', err.message);
     return fail(res, 500, 'ERREUR_SERVEUR', 'Erreur serveur');
   } finally {
     client.release();
+  }
+});
+
+// GET /auth/me : qui est connecté ? (id, espaces, espace actif, fiche patient)
+router.get('/me', requireAuth, async (req, res) => {
+  try {
+    const u = await pool.query('SELECT * FROM utilisateur WHERE id = $1', [req.userId]);
+    if (!u.rows[0]) return fail(res, 401, 'TOKEN_INVALIDE', 'Session expirée');
+
+    const r = await pool.query(
+      'SELECT role FROM utilisateur_role WHERE utilisateur_id = $1',
+      [req.userId]
+    );
+    let patientId = null;
+    if (req.role === 'PATIENT') {
+      const p = await pool.query('SELECT id FROM patient WHERE utilisateur_id = $1', [req.userId]);
+      patientId = p.rows[0]?.id ?? null;
+    }
+    return res.json({
+      user: publicUser(u.rows[0]),
+      roles: r.rows.map((x) => x.role),
+      role: req.role,
+      patient_id: patientId,
+    });
+  } catch (err) {
+    console.error('me error:', err.message);
+    return fail(res, 500, 'ERREUR_SERVEUR', 'Erreur serveur');
   }
 });
 

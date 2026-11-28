@@ -12,13 +12,16 @@ const bad = (res, code, error) => res.status(400).json({ code, error });
 
 // Le patient est autorisé si c'est le profil de l'utilisateur
 // OU s'il fait partie des patients qu'il accompagne
-async function patientAutorise(client, utilisateurId, patientId) {
+async function patientAutorise(client, utilisateurId, patientId, role) {
+  const estPatient = 'p.utilisateur_id = $1';
+  const estAidant = `EXISTS (SELECT 1 FROM accompagnement a
+                         WHERE a.utilisateur_id = $1 AND a.patient_id = p.id)`;
+  const condition =
+    role === 'PATIENT' ? estPatient
+    : role === 'AIDANT' ? estAidant
+    : `(${estPatient} OR ${estAidant})`;
   const { rows } = await client.query(
-    `SELECT p.id FROM patient p
-      WHERE p.id = $2
-        AND (p.utilisateur_id = $1
-             OR EXISTS (SELECT 1 FROM accompagnement a
-                         WHERE a.utilisateur_id = $1 AND a.patient_id = p.id))`,
+    `SELECT p.id FROM patient p WHERE p.id = $2 AND ${condition}`,
     [utilisateurId, patientId],
   );
   return rows[0]?.id ?? null;
@@ -57,7 +60,7 @@ router.post('/', async (req, res) => {
 
   const client = await pool.connect();
   try {
-    const patientId = await patientAutorise(client, req.userId, b.patientId);
+    const patientId = await patientAutorise(client, req.userId, b.patientId, req.role);
     if (!patientId)
       return res.status(403).json({ code: 'PATIENT_NON_AUTORISE', error: 'Patient non autorisé' });
 
@@ -126,7 +129,7 @@ router.post('/', async (req, res) => {
 router.get('/', async (req, res) => {
   const client = await pool.connect();
   try {
-    const patientId = await patientAutorise(client, req.userId, req.query.patientId);
+    const patientId = await patientAutorise(client, req.userId, req.query.patientId, req.role);
     if (!patientId)
       return res.status(403).json({ code: 'PATIENT_NON_AUTORISE', error: 'Patient non autorisé' });
 
@@ -171,11 +174,11 @@ router.get('/', async (req, res) => {
   }
 });
 // Retrouve le traitement et vérifie que l'utilisateur a le droit d'y toucher
-async function traitementAutorise(client, utilisateurId, traitementId) {
+async function traitementAutorise(client, utilisateurId, traitementId, role) {
   const { rows } = await client.query('SELECT * FROM traitement WHERE id = $1', [traitementId]);
   const t = rows[0];
   if (!t) return { statut: 404 };
-  const ok = await patientAutorise(client, utilisateurId, t.patient_id);
+  const ok = await patientAutorise(client, utilisateurId, t.patient_id, role);
   return ok ? { statut: 200, traitement: t } : { statut: 403 };
 }
 
@@ -188,7 +191,7 @@ const refus = (res, statut) =>
 router.delete('/:id', async (req, res) => {
   const client = await pool.connect();
   try {
-    const { statut } = await traitementAutorise(client, req.userId, req.params.id);
+    const { statut } = await traitementAutorise(client, req.userId, req.params.id, req.role);
     if (statut !== 200) return refus(res, statut);
 
     await client.query('BEGIN');
@@ -217,7 +220,7 @@ router.patch('/:id', async (req, res) => {
   const client = await pool.connect();
   try {
     const { statut, traitement: actuel } = await traitementAutorise(
-      client, req.userId, req.params.id,
+      client, req.userId, req.params.id, req.role,
     );
     if (statut !== 200) return refus(res, statut);
 

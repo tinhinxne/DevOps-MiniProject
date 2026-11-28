@@ -57,7 +57,7 @@ const note = String(b.note ?? '').trim().slice(0, 500) || null;
 
   let fichier;
   try {
-    const patientId = await patientAutorise(client, req.userId, b.patientId);
+    const patientId = await patientAutorise(client, req.userId, b.patientId, req.role);
     if (!patientId)
       return res.status(403).json({ code: 'PATIENT_NON_AUTORISE', error: 'Patient non autorisé' });
         const med = await client.query(
@@ -93,7 +93,7 @@ const note = String(b.note ?? '').trim().slice(0, 500) || null;
 router.get('/', async (req, res) => {
   const client = await pool.connect();
   try {
-    const patientId = await patientAutorise(client, req.userId, req.query.patientId);
+    const patientId = await patientAutorise(client, req.userId, req.query.patientId, req.role);
     if (!patientId)
       return res.status(403).json({ code: 'PATIENT_NON_AUTORISE', error: 'Patient non autorisé' });
     const { rows } = await client.query(
@@ -119,7 +119,7 @@ router.get('/', async (req, res) => {
 router.get('/:id/photo', async (req, res) => {
   const client = await pool.connect();
   try {
-    const o = await ordonnanceAutorisee(client, req.userId, req.params.id);
+    const o = await ordonnanceAutorisee(client, req.userId, req.params.id, req.role);
     if (!o) return notFound(res);
     res.sendFile(path.resolve(UPLOAD_DIR, o.photo_url), (err) => {
       if (err && !res.headersSent) notFound(res);
@@ -136,7 +136,7 @@ router.get('/:id/photo', async (req, res) => {
 router.get('/:id', async (req, res) => {
   const client = await pool.connect();
   try {
-    const o = await ordonnanceAutorisee(client, req.userId, req.params.id);
+    const o = await ordonnanceAutorisee(client, req.userId, req.params.id, req.role);
     if (!o) return notFound(res);
     const { rows } = await client.query(
       `SELECT t.id, t.dosage, t.frequence, t.duree_jours, t.date_debut, m.nom_commercial
@@ -158,7 +158,7 @@ router.get('/:id', async (req, res) => {
 router.delete('/:id', async (req, res) => {
   const client = await pool.connect();
   try {
-    const o = await ordonnanceAutorisee(client, req.userId, req.params.id);
+    const o = await ordonnanceAutorisee(client, req.userId, req.params.id, req.role);
     if (!o) return notFound(res);
     await client.query('DELETE FROM ordonnance WHERE id = $1', [o.id]);
     await fs.unlink(path.join(UPLOAD_DIR, o.photo_url)).catch(() => {});
