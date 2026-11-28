@@ -68,10 +68,34 @@ export const setSelectedPatient = (p: SelectedPatient) =>
   SecureStore.setItemAsync(SELECTED_KEY, JSON.stringify(p));
 export const clearSelectedPatient = () => SecureStore.deleteItemAsync(SELECTED_KEY);
 
+// --- Session : qui est connecté sur ce téléphone (id + espace actif) ---
+export type Session = { userId: string; role: 'PATIENT' | 'AIDANT' };
+const SESSION_KEY = 'session';
+
+export const saveSession = (s: Session) =>
+  SecureStore.setItemAsync(SESSION_KEY, JSON.stringify(s));
+
+export async function getSession(): Promise<Session | null> {
+  const raw = await SecureStore.getItemAsync(SESSION_KEY);
+  return raw ? (JSON.parse(raw) as Session) : null;
+}
+
+// Déconnexion : efface le token, la session et le patient choisi.
+// (Le compte mémorisé « se souvenir de moi » reste : il ne contient que l'identifiant.)
+export async function logout() {
+  await SecureStore.deleteItemAsync('token');
+  await SecureStore.deleteItemAsync(SESSION_KEY);
+  await clearSelectedPatient();
+}
+
 // Après une connexion : un PATIENT est son propre patient (sélection automatique).
 // Un AIDANT choisit lui-même le patient suivi (écran de sélection).
 async function initSelectedPatient(data: AuthResponse) {
   await clearSelectedPatient();
+  await saveSession({
+    userId: data.user.id,
+    role: data.role === 'AIDANT' ? 'AIDANT' : 'PATIENT',
+  });
   if (data.role === 'PATIENT' && data.patientId) {
     await setSelectedPatient({ id: data.patientId, nom: '', prenom: data.user.prenom });
   }
@@ -123,6 +147,19 @@ export async function addSpace(mode: Mode, patients?: NewPatient[]) {
       role: toRole(mode),
       patients: mode === 'aidant' ? patients : undefined,
     }),
+  });
+  await SecureStore.setItemAsync('token', data.token);
+  await setMode(mode);
+  await initSelectedPatient(data);
+  return data;
+}
+
+// Change d'espace (PATIENT <-> AIDANT) : le serveur renvoie un token avec le nouveau rôle.
+export async function switchSpace(mode: Mode) {
+  const data: AuthResponse = await apiFetch('/auth/switch-role', {
+    method: 'POST',
+    headers: await authHeaders(),
+    body: JSON.stringify({ role: toRole(mode) }),
   });
   await SecureStore.setItemAsync('token', data.token);
   await setMode(mode);

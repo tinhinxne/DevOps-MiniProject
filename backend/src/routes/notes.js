@@ -34,7 +34,7 @@ const sortie = (n) => ({
 router.get('/', async (req, res) => {
   const client = await pool.connect();
   try {
-    const patientId = await patientAutorise(client, req.userId, req.query.patientId);
+    const patientId = await patientAutorise(client, req.userId, req.query.patientId, req.role);
     if (!patientId) return refuse(res);
     const { rows } = await client.query(
       'SELECT * FROM note WHERE patient_id = $1 ORDER BY date_creation', [patientId]);
@@ -57,7 +57,7 @@ router.post('/', async (req, res) => {
 
   const client = await pool.connect();
   try {
-    const patientId = await patientAutorise(client, req.userId, b.patientId);
+    const patientId = await patientAutorise(client, req.userId, b.patientId, req.role);
     if (!patientId) return refuse(res);
 
     // Une question est rattachée à un rdv : celui demandé, sinon le prochain
@@ -93,7 +93,7 @@ router.patch('/:id', async (req, res) => {
     return res.status(400).json({ code: 'FAIT_INVALIDE', error: 'fait doit être true ou false' });
   const client = await pool.connect();
   try {
-    const n = await noteAutorisee(client, req.userId, req.params.id);
+    const n = await noteAutorisee(client, req.userId, req.params.id, req.role);
     if (!n) return introuvable(res);
     const { rows } = await client.query(
       'UPDATE note SET fait = $1 WHERE id = $2 RETURNING *', [req.body.fait, n.id]);
@@ -109,7 +109,7 @@ router.patch('/:id', async (req, res) => {
 router.delete('/:id', async (req, res) => {
   const client = await pool.connect();
   try {
-    const n = await noteAutorisee(client, req.userId, req.params.id);
+    const n = await noteAutorisee(client, req.userId, req.params.id, req.role);
     if (!n) return introuvable(res);
     await client.query('DELETE FROM note WHERE id = $1', [n.id]);
     res.status(204).end();

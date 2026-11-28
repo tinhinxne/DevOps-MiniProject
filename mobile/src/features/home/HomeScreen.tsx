@@ -8,8 +8,10 @@ import { colors, fontSize, radius, spacing } from '../../theme';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { useState, useCallback } from 'react';
 import {
+  getMode,
   getMyProfile,
   getSelectedPatient,
+  type Mode,
   listerRendezVous,
   type RendezVousApi,
   type SelectedPatient,
@@ -178,6 +180,9 @@ export function HomeScreen() {
   const router = useRouter();
   const [suivi, setSuivi] = useState<SelectedPatient | null>(null);
   const [firstName, setFirstName] = useState<string | null>(null);
+  const [mode, setMode] = useState<Mode>('patient');
+  // « Vous suivez » seulement en espace aidant
+  const suiviAffiche = mode === 'aidant' ? suivi : null;
 
   const { doses, nbEnAttente, agir } = useDoses();
 const pris = doses.filter((d) => d.etat === 'PRIS').length;
@@ -197,6 +202,10 @@ const dateJour = new Date().toLocaleDateString('fr-FR', {
   useFocusEffect(
     useCallback(() => {
       let active = true;
+
+      getMode().then((m) => {
+        if (active) setMode(m);
+      });
 
       getSelectedPatient().then((p) => {
         if (active) setSuivi(p);
@@ -241,12 +250,12 @@ const dateJour = new Date().toLocaleDateString('fr-FR', {
         <View style={styles.header}>
           <View>
             <Text style={styles.hello}>
-              {suivi ? 'Vous suivez' : firstName ? `Bonjour ${firstName}` : 'Bonjour'}
+              {suiviAffiche ? 'Vous suivez' : firstName ? `Bonjour ${firstName}` : 'Bonjour'}
             </Text>
             <Text style={styles.title}>
-              {suivi ? `${suivi.prenom} ${suivi.nom}` : 'Votre journée'}
+              {suiviAffiche ? `${suiviAffiche.prenom} ${suiviAffiche.nom}` : 'Votre journée'}
             </Text>
-            {suivi && (
+            {suiviAffiche && (
               <Pressable hitSlop={8} onPress={() => router.push('/patient-suivi')}>
                 <Text style={styles.sectionAction}>Changer de patient ›</Text>
               </Pressable>

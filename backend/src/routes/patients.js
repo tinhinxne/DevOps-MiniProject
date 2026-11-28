@@ -5,6 +5,7 @@ const { validatePatients, addPatientsSuivis, listPatientsSuivis } = require('../
 
 const router = express.Router();
 router.use(requireAuth);
+router.use(requireAuth.requireRole('AIDANT'));
 
 const serverError = (res) =>
   res.status(500).json({ code: 'ERREUR_SERVEUR', error: 'Erreur serveur' });
