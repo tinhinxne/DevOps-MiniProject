@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { Alert, Platform, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { useRouter, type Href } from 'expo-router';
+import { logout } from '../../../utils/api';
 
 import { colors, spacing } from '@/theme';
-import { addSpace, ApiError, type NewPatient } from '@/utils/api';
+import { addSpace, ApiError, switchSpace, type NewPatient } from '@/utils/api';
 
 import { AppHeader } from '../../../components/AppHeader';
 import { LogoutButton } from '../../../components/LogoutButton';
@@ -42,7 +43,15 @@ export default function ProfilScreen() {
 
     // L'espace existe déjà : simple bascule
     if (profile.roles?.includes(target)) {
-      await setMode(target);
+      setSwitching(true);
+      try {
+        await switchSpace(target); // nouveau token avec le bon rôle
+        await setMode(target);
+      } catch (e) {
+        Alert.alert('Erreur', e instanceof ApiError ? e.message : 'Changement impossible.');
+      } finally {
+        setSwitching(false);
+      }
       return;
     }
 
@@ -86,8 +95,8 @@ export default function ProfilScreen() {
   const pickPerson = (target: 'medical' | 'rapport') =>
     router.push({ pathname: '/profil-choisir-personne', params: { target } } as unknown as Href);
 
-  const doLogout = () => {
-    // TODO : vider la session (token, AsyncStorage, supabase.auth.signOut()...)
+  const doLogout = async () => {
+    await logout(); // efface token, session et patient choisi
     router.replace('/login' as Href); // adapte selon le fichier dans (auth)
   };
 

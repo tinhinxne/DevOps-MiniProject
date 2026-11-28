@@ -214,6 +214,40 @@ router.post('/add-role', async (req, res) => {
   }
 });
 
+// POST /auth/switch-role  { role } : change d'espace actif sans mot de passe.
+// Le compte doit déjà avoir cet espace ; on renvoie un token avec le nouveau rôle.
+router.post('/switch-role', requireAuth, async (req, res) => {
+  const { role } = req.body || {};
+  if (!ROLES.includes(role)) return fail(res, 400, 'ROLE_INVALIDE', 'Rôle invalide');
+  try {
+    const u = await pool.query('SELECT * FROM utilisateur WHERE id = $1', [req.userId]);
+    if (!u.rows[0]) return fail(res, 401, 'TOKEN_INVALIDE', 'Session expirée');
+
+    const has = await pool.query(
+      'SELECT 1 FROM utilisateur_role WHERE utilisateur_id = $1 AND role = $2',
+      [req.userId, role]
+    );
+    if (has.rowCount === 0) {
+      return fail(res, 403, 'ROLE_MANQUANT', "Cet espace n'existe pas pour ce compte");
+    }
+
+    let patientId = null;
+    if (role === 'PATIENT') {
+      const p = await pool.query('SELECT id FROM patient WHERE utilisateur_id = $1', [req.userId]);
+      patientId = p.rows[0]?.id ?? null;
+    }
+    return res.json({
+      token: signToken(req.userId, role),
+      user: publicUser(u.rows[0]),
+      role,
+      patientId,
+    });
+  } catch (err) {
+    console.error('switch-role error:', err.message);
+    return fail(res, 500, 'ERREUR_SERVEUR', 'Erreur serveur');
+  }
+});
+
 // GET /auth/me : qui est connecté ? (id, espaces, espace actif, fiche patient)
 router.get('/me', requireAuth, async (req, res) => {
   try {
