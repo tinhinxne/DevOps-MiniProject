@@ -47,6 +47,8 @@ export default function ProfilScreen() {
       try {
         await switchSpace(target); // nouveau token avec le bon rôle
         await setMode(target);
+        // Espace aidant : on choisit la personne suivie (le patient mémorisé a été effacé)
+        if (target === 'aidant') router.push('/patient-suivi' as Href);
       } catch (e) {
         Alert.alert('Erreur', e instanceof ApiError ? e.message : 'Changement impossible.');
       } finally {
@@ -89,6 +91,7 @@ export default function ProfilScreen() {
   const submitAidant = async (patient: NewPatient | null) => {
     await createSpace('aidant', patient ? [patient] : undefined);
     setShowAidantForm(false);
+    router.push('/patient-suivi' as Href);
   };
 
   // Aidant : on choisit d'abord la personne suivie, puis on ouvre l'écran voulu
