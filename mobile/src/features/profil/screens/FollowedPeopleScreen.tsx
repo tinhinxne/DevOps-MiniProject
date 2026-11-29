@@ -4,6 +4,7 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
@@ -13,6 +14,7 @@ import { useFocusEffect, useRouter, type Href } from 'expo-router';
 
 import { colors, fontSize, radius, spacing } from '@/theme';
 import { ApiError, getPatientsSuivis, type Patient } from '@/utils/api';
+import { definirPatientActif, lirePatientsActifs, replanifier } from '@/utils/rappels';
 
 import { SubPageHeader } from '@/components/SubPageHeader';
 import PatientRow from '@/components/PatientRow';
@@ -23,6 +25,7 @@ export default function FollowedPeopleScreen() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
+  const [actifs, setActifs] = useState<string[]>([]);
 
   // Recharge la liste à chaque retour sur l'écran
   useFocusEffect(
@@ -31,8 +34,10 @@ export default function FollowedPeopleScreen() {
       (async () => {
         try {
           const list = await getPatientsSuivis();
+          const ids = await lirePatientsActifs();
           if (active) {
             setPeople(list);
+            setActifs(ids);
             setError(null);
           }
         } catch (e) {
@@ -52,6 +57,13 @@ export default function FollowedPeopleScreen() {
     if (!q) return people;
     return people.filter((p) => `${p.prenom} ${p.nom}`.toLowerCase().includes(q));
   }, [people, query]);
+
+  // Recevoir (ou non) les rappels de cette personne sur ce téléphone
+  const basculerRappels = async (p: Patient, actif: boolean) => {
+    setActifs((cur) => (actif ? [...cur, p.id] : cur.filter((x) => x !== p.id)));
+    await definirPatientActif(p.id, actif);
+    await replanifier();
+  };
 
   const openMedical = (p: Patient) =>
     router.push({ pathname: '/profil-medical', params: { personId: p.id } } as unknown as Href);
@@ -97,6 +109,33 @@ export default function FollowedPeopleScreen() {
             </View>
           ))}
         </View>
+      )}
+
+      {!loading && !error && people.length > 0 && (
+        <>
+          <View style={styles.countRow}>
+            <Text style={styles.countLabel}>RAPPELS SUR CE TÉLÉPHONE</Text>
+          </View>
+          <View style={styles.card}>
+            {people.map((p, i) => (
+              <View key={p.id} style={[styles.rappelRow, i > 0 && styles.sep]}>
+                <View style={styles.rappelText}>
+                  <Text style={styles.rappelNom}>
+                    {p.prenom} {p.nom}
+                  </Text>
+                  <Text style={styles.rappelHint}>Recevoir les rappels de prise ici</Text>
+                </View>
+                <Switch
+                  value={actifs.includes(p.id)}
+                  onValueChange={(v) => basculerRappels(p, v)}
+                  trackColor={{ false: colors.border, true: colors.success }}
+                  thumbColor="#FFFFFF"
+                  accessibilityLabel={`Recevoir les rappels de ${p.prenom} ${p.nom}`}
+                />
+              </View>
+            ))}
+          </View>
+        </>
       )}
 
       <Pressable
@@ -149,6 +188,15 @@ const styles = StyleSheet.create({
   sep: { borderTopWidth: 1, borderTopColor: colors.border },
   errorText: { padding: spacing.md, fontSize: fontSize.sm, color: '#DC2626' },
   emptyText: { padding: spacing.md, fontSize: fontSize.sm, color: colors.textMuted },
+  rappelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    padding: spacing.md,
+  },
+  rappelText: { flex: 1, gap: 2 },
+  rappelNom: { fontSize: fontSize.sm, fontWeight: '700', color: colors.text },
+  rappelHint: { fontSize: fontSize.xs, color: colors.textMuted },
   addBtn: {
     flexDirection: 'row',
     alignItems: 'center',

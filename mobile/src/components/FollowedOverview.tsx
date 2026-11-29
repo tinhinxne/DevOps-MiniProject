@@ -96,7 +96,7 @@ export default function FollowedOverview() {
             ))}
           </View>
 
-          {people.length > MAX_SHOWN && (
+          {people.length > 0 && (
             <Pressable
               style={styles.seeAll}
               onPress={() => router.push('/profil-personnes-suivies' as Href)}>

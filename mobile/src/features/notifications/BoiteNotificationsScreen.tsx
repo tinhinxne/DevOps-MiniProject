@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -6,11 +7,19 @@ import { BadgeEtat, BoutonsPrise } from '../../components/DoseActions';
 import { Card } from '@/components/Card';
 import { SubPageHeader } from '@/components/SubPageHeader';
 import { colors, fontSize, spacing } from '@/theme';
+import { getMode, getSelectedPatient, type SelectedPatient } from '@/utils/api';
 import { ymdLocal } from '../../utils/rappels';
 import { useDoses } from '../../utils/useRappels';
 
 export function BoiteNotificationsScreen() {
   const { recentes, traitements, agir } = useDoses();
+  // En espace aidant, on nomme le patient suivi dans les titres
+  const [suivi, setSuivi] = useState<SelectedPatient | null>(null);
+  useEffect(() => {
+    (async () => {
+      if ((await getMode()) === 'aidant') setSuivi(await getSelectedPatient());
+    })();
+  }, []);
   const aujourdhui = ymdLocal(new Date());
 
   // une notification = une prise dont l'heure est passée (la plus récente en premier)
@@ -50,7 +59,11 @@ export function BoiteNotificationsScreen() {
             <View style={styles.row}>
               <Ionicons name="notifications-outline" size={22} color={colors.brand} />
               <View style={styles.flex}>
-                <Text style={styles.titre}>C&apos;est l&apos;heure de votre {d.nom}</Text>
+                <Text style={styles.titre}>
+                  {suivi
+                    ? `C'est l'heure du médicament de ${suivi.prenom} : ${d.nom}`
+                    : `C'est l'heure de votre ${d.nom}`}
+                </Text>
                 <Text style={styles.sous}>
                   {d.jour === aujourdhui ? "Aujourd'hui" : 'Hier'} · {d.heure}
                   {d.dosage ? ` · ${d.dosage}` : ''} · {d.quantite} cp
