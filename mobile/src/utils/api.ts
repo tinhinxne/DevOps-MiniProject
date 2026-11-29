@@ -265,6 +265,19 @@ export async function listerTraitements(patientId?: string): Promise<TraitementA
   return data.traitements;
 }
 
+// Traitements de ma fiche + de tous mes patients suivis (sert aux rappels du téléphone)
+export type TraitementRappelApi = TraitementApi & {
+  patientId: string;
+  patientPrenom: string;
+  patientNom: string;
+  estMoi: boolean;
+};
+
+export async function listerTraitementsRappels(): Promise<TraitementRappelApi[]> {
+  const data = await apiFetch('/traitements/rappels', { headers: await authHeaders() });
+  return data.traitements;
+}
+
 // --- Traitements ---
 export async function creerTraitement(body: Record<string, unknown>) {
   const data = await apiFetch('/traitements', {

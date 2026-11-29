@@ -173,6 +173,50 @@ router.get('/', async (req, res) => {
     client.release();
   }
 });
+// GET /traitements/rappels : traitements de ma fiche + de tous mes patients suivis,
+// quel que soit l'espace actif (sert à programmer les rappels du téléphone).
+router.get('/rappels', async (req, res) => {
+  try {
+    const { rows } = await pool.query(
+      `SELECT t.id, t.patient_id, p.prenom AS patient_prenom, p.nom AS patient_nom,
+              COALESCE(p.utilisateur_id = $1, false) AS est_moi,
+              m.nom_commercial AS nom, COALESCE(t.dosage, m.dosage) AS dosage,
+              t.duree_jours, to_char(t.date_debut, 'YYYY-MM-DD') AS date_debut,
+              t.quantite_par_prise,
+              COALESCE((SELECT json_agg(json_build_object('moment', r.moment,
+                                                          'heure', left(r.heure::text, 5))
+                                        ORDER BY r.heure)
+                          FROM rappel r WHERE r.traitement_id = t.id), '[]'::json) AS rappels
+         FROM traitement t
+         JOIN medicament m ON m.id = t.medicament_id
+         JOIN patient p ON p.id = t.patient_id
+        WHERE p.utilisateur_id = $1
+           OR EXISTS (SELECT 1 FROM accompagnement a
+                       WHERE a.utilisateur_id = $1 AND a.patient_id = p.id)
+        ORDER BY t.date_debut DESC, m.nom_commercial`,
+      [req.userId],
+    );
+    res.json({
+      traitements: rows.map((t) => ({
+        id: t.id,
+        patientId: t.patient_id,
+        patientPrenom: t.patient_prenom,
+        patientNom: t.patient_nom,
+        estMoi: t.est_moi,
+        nom: t.nom,
+        dosage: t.dosage,
+        dureeJours: t.duree_jours,
+        dateDebut: t.date_debut,
+        quantite: t.quantite_par_prise,
+        rappels: t.rappels,
+      })),
+    });
+  } catch (e) {
+    console.error('rappels traitements error:', e.message);
+    res.status(500).json({ code: 'ERREUR_SERVEUR', error: 'Erreur serveur' });
+  }
+});
+
 // Retrouve le traitement et vérifie que l'utilisateur a le droit d'y toucher
 async function traitementAutorise(client, utilisateurId, traitementId, role) {
   const { rows } = await client.query('SELECT * FROM traitement WHERE id = $1', [traitementId]);

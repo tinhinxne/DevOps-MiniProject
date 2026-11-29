@@ -2,8 +2,8 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 
-import { listerTraitements } from './api';
-import type { TraitementApi } from './api';
+import { listerTraitementsRappels } from './api';
+import type { TraitementApi, TraitementRappelApi } from './api';
 
 // ---------------------------------------------------------------------
 //  Réglages (écran Notifications) + statuts des prises, stockés sur le téléphone
@@ -21,18 +21,22 @@ export const REGLAGES_DEFAUT: Reglages = { rappels: true, son: true, resume: fal
 export type StatutSaisi = 'PRIS' | 'OUBLIE' | 'REPORTE';
 type Entree = { statut: StatutSaisi; jour: string; le: string; reporteJusqua?: string };
 export type Statuts = Record<string, Entree>;
-type Magasin = { reglages: Reglages; statuts: Statuts };
+type Magasin = { reglages: Reglages; statuts: Statuts; patientsActifs: string[] };
 
 const FICHIER = `${FileSystem.documentDirectory}rappels.json`;
 
 async function lire(): Promise<Magasin> {
   try {
     const info = await FileSystem.getInfoAsync(FICHIER);
-    if (!info.exists) return { reglages: REGLAGES_DEFAUT, statuts: {} };
+    if (!info.exists) return { reglages: REGLAGES_DEFAUT, statuts: {}, patientsActifs: [] };
     const brut = JSON.parse(await FileSystem.readAsStringAsync(FICHIER));
-    return { reglages: { ...REGLAGES_DEFAUT, ...brut.reglages }, statuts: brut.statuts ?? {} };
+    return {
+      reglages: { ...REGLAGES_DEFAUT, ...brut.reglages },
+      statuts: brut.statuts ?? {},
+      patientsActifs: brut.patientsActifs ?? [],
+    };
   } catch {
-    return { reglages: REGLAGES_DEFAUT, statuts: {} };
+    return { reglages: REGLAGES_DEFAUT, statuts: {}, patientsActifs: [] };
   }
 }
 
@@ -42,6 +46,18 @@ async function ecrire(m: Magasin) {
 
 export const lireReglages = async () => (await lire()).reglages;
 export const lireStatuts = async () => (await lire()).statuts;
+
+// Patients suivis dont je veux aussi recevoir les rappels sur ce téléphone
+// (mes propres rappels sont toujours actifs).
+export const lirePatientsActifs = async () => (await lire()).patientsActifs;
+
+export async function definirPatientActif(patientId: string, actif: boolean) {
+  const m = await lire();
+  const ids = new Set(m.patientsActifs);
+  if (actif) ids.add(patientId);
+  else ids.delete(patientId);
+  await ecrire({ ...m, patientsActifs: [...ids] });
+}
 
 export async function sauverReglages(r: Reglages) {
   const m = await lire();
@@ -146,6 +162,7 @@ export async function initNotifications() {
     }),
   });
   if (Platform.OS === 'android') {
+    try {
     await Notifications.setNotificationChannelAsync('rappels', {
       name: 'Rappels de prise',
       // eslint-disable-next-line import/namespace
@@ -160,6 +177,9 @@ export async function initNotifications() {
       sound: null,
       enableVibrate: false,
     });
+    } catch (e) {
+      console.log('Canaux de notification indisponibles', e);
+    }
   }
 }
 
@@ -176,10 +196,24 @@ const MAX_PLANIFIEES = 60; // iOS limite à 64 notifications en attente
 // des statuts (PRIS/OUBLIE = plus de rappel, REPORTE = nouvelle heure) et des réglages.
 async function planifier(traitements: TraitementApi[]) {
   try {
+    // Ma fiche (toujours) + les patients suivis que j'ai activés sur ce téléphone
+    let source: TraitementRappelApi[] | null = null;
+    try {
+      source = await listerTraitementsRappels();
+    } catch {
+      source = null;
+    }
+    if (!source && traitements.length === 0) return; // serveur injoignable : on ne touche à rien
+
     await initNotifications();
     await Notifications.cancelAllScheduledNotificationsAsync();
 
-    const { reglages, statuts } = await lire();
+    const { reglages, statuts, patientsActifs } = await lire();
+    const aPlanifier: TraitementApi[] = source
+      ? source.filter((t) => t.estMoi || patientsActifs.includes(t.patientId))
+      : traitements;
+    const prenoms: Record<string, string> = {};
+    if (source) for (const t of source) if (!t.estMoi) prenoms[t.id] = t.patientPrenom;
     if (!reglages.rappels && !reglages.resume) return;
     if (!(await permissionOk())) return;
 
@@ -207,8 +241,9 @@ async function planifier(traitements: TraitementApi[]) {
       const jour = new Date();
       jour.setDate(jour.getDate() + i);
 
-      for (const dose of dosesDuJour(traitements, jour)) {
+      for (const dose of dosesDuJour(aPlanifier, jour)) {
         const st = statuts[dose.key];
+        const qui = prenoms[dose.traitementId] ? `${prenoms[dose.traitementId]} : ` : '';
         if (st?.statut === 'PRIS' || st?.statut === 'OUBLIE') continue;
 
         const base =
@@ -222,8 +257,13 @@ async function planifier(traitements: TraitementApi[]) {
           await Notifications.scheduleNotificationAsync({
             identifier: `${dose.key}#${k}`,
             content: {
-              title: k === 0 ? "C'est l'heure de votre médicament" : 'Prise non confirmée',
-              body: `${dose.nom}${dose.dosage ? ` ${dose.dosage}` : ''} · ${dose.quantite} cp · ${dose.heure}`,
+              title:
+                k === 0
+                  ? prenoms[dose.traitementId]
+                    ? `C'est l'heure du médicament de ${prenoms[dose.traitementId]}`
+                    : "C'est l'heure de votre médicament"
+                  : 'Prise non confirmée',
+              body: `${qui}${dose.nom}${dose.dosage ? ` ${dose.dosage}` : ''} · ${dose.quantite} cp · ${dose.heure}`,
               sound: reglages.son,
               data: { doseKey: dose.key },
             },
@@ -251,7 +291,7 @@ export async function viderRappels() {
   try {
     await Notifications.cancelAllScheduledNotificationsAsync();
     const m = await lire();
-    await ecrire({ reglages: m.reglages, statuts: {} });
+    await ecrire({ reglages: m.reglages, statuts: {}, patientsActifs: [] });
   } catch {
     // rien à nettoyer
   }
@@ -260,7 +300,7 @@ export async function viderRappels() {
 // À appeler quand seuls les réglages changent
 export async function replanifier() {
   try {
-    await planifierRappels(await listerTraitements());
+    await planifierRappels([]);
   } catch {
     // pas de patient sélectionné / serveur injoignable : on ne touche à rien
   }
