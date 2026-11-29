@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Alert, Platform, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { useRouter, type Href } from 'expo-router';
 import { logout } from '../../../utils/api';
+import { viderRappels } from '../../../utils/rappels';
 
 import { colors, spacing } from '@/theme';
 import { addSpace, ApiError, switchSpace, type NewPatient } from '@/utils/api';
@@ -99,6 +100,7 @@ export default function ProfilScreen() {
     router.push({ pathname: '/profil-choisir-personne', params: { target } } as unknown as Href);
 
   const doLogout = async () => {
+    await viderRappels(); // annule les notifications programmées et efface les statuts de prises
     await logout(); // efface token, session et patient choisi
     router.replace('/login' as Href); // adapte selon le fichier dans (auth)
   };
