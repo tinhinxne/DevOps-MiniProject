@@ -91,7 +91,7 @@ router.post('/', async (req, res) => {
   const lieu = String(b.lieu ?? '').trim().slice(0, 255) || null;
 
   // --- Rappel (facultatif) ---
-  let rappel = null; // texte lisible
+  let rappel; // texte lisible
   let rappelJour = null;
   let rappelHeure = null;
   let rappelLe = null;
