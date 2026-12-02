@@ -1,11 +1,17 @@
 const { authHeader, makeClient, repondre } = require('./helpers');
 
+
+jest.mock('../src/lib/mailer', () => ({ sendMail: jest.fn() }));
 jest.mock('../src/db', () => ({ query: jest.fn(), connect: jest.fn() }));
 
 const request = require('supertest');
 const bcrypt = require('bcryptjs');
 const pool = require('../src/db');
 const app = require('../src/app');
+
+
+
+const { sendMail } = require('../src/lib/mailer');
 
 beforeEach(() => {
   pool.query.mockReset();
@@ -336,5 +342,83 @@ describe('GET /auth/me', () => {
     const res = await request(app).get('/auth/me').set(authHeader());
     expect(res.status).toBe(401);
     expect(res.body.code).toBe('TOKEN_INVALIDE');
+  });
+});
+
+
+
+describe('POST /auth/forgot-password', () => {
+  beforeEach(() => sendMail.mockClear());
+
+  it('400 si identifiant manquant', async () => {
+    const res = await request(app).post('/auth/forgot-password').send({});
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('CHAMPS_MANQUANTS');
+  });
+
+  it('200 sans envoyer de mail si le compte n’existe pas', async () => {
+    pool.query.mockResolvedValueOnce({ rows: [] });
+    const res = await request(app).post('/auth/forgot-password').send({ identifiant: 'inconnu@test.com' });
+    expect(res.status).toBe(200);
+    expect(sendMail).not.toHaveBeenCalled();
+  });
+
+  it('200 et envoie un mail si le compte existe', async () => {
+    pool.query
+      .mockResolvedValueOnce({ rows: [{ id: 1, prenom: 'Sonia', email: 'a@test.com' }] })
+      .mockResolvedValueOnce({ rows: [] }); // enregistrement du code
+    const res = await request(app).post('/auth/forgot-password').send({ identifiant: 'a@test.com' });
+    expect(res.status).toBe(200);
+    expect(sendMail).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('POST /auth/reset-password', () => {
+  const body = { identifiant: 'a@test.com', code: '123456', password: 'nouveaumdp8' };
+
+  it('400 si champs manquants', async () => {
+    const res = await request(app).post('/auth/reset-password').send({ identifiant: 'a@test.com' });
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('CHAMPS_MANQUANTS');
+  });
+
+  it('400 si mot de passe trop court', async () => {
+    const res = await request(app).post('/auth/reset-password').send({ ...body, password: 'court' });
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('MDP_COURT');
+  });
+
+  it('400 si aucun code en attente', async () => {
+    pool.query.mockResolvedValueOnce({ rows: [] });
+    const res = await request(app).post('/auth/reset-password').send(body);
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('CODE_INVALIDE');
+  });
+
+  it('400 si le code est expiré', async () => {
+    const code_hash = bcrypt.hashSync('123456', 4);
+    pool.query.mockResolvedValueOnce({ rows: [{ id: 1, code_hash, tentatives: 0, valide: false }] });
+    const res = await request(app).post('/auth/reset-password').send(body);
+    expect(res.status).toBe(400);
+  });
+
+  it('400 si le code est faux', async () => {
+    const code_hash = bcrypt.hashSync('654321', 4);
+    pool.query
+      .mockResolvedValueOnce({ rows: [{ id: 1, code_hash, tentatives: 0, valide: true }] })
+      .mockResolvedValueOnce({ rows: [] }); // tentatives + 1
+    const res = await request(app).post('/auth/reset-password').send(body);
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('CODE_INVALIDE');
+  });
+
+  it('200 si le code est bon', async () => {
+    const code_hash = bcrypt.hashSync('123456', 4);
+    pool.query
+      .mockResolvedValueOnce({ rows: [{ id: 1, code_hash, tentatives: 0, valide: true }] })
+      .mockResolvedValueOnce({ rows: [] }) // update mot de passe
+      .mockResolvedValueOnce({ rows: [] }); // suppression du code
+    const res = await request(app).post('/auth/reset-password').send(body);
+    expect(res.status).toBe(200);
   });
 });
