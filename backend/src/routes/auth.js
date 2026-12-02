@@ -1,6 +1,13 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
+
+
+const crypto = require('crypto');
+const { sendMail } = require('../lib/mailer');
+
+
+
 const pool = require('../db');
 const requireAuth = require('../middleware/auth');
 const { validatePatients, addPatientsSuivis, listPatientsSuivis } = require('../lib/patients');
@@ -271,6 +278,99 @@ router.get('/me', requireAuth, async (req, res) => {
     });
   } catch (err) {
     console.error('me error:', err.message);
+    return fail(res, 500, 'ERREUR_SERVEUR', 'Erreur serveur');
+  }
+});
+
+
+
+const CODE_TTL_MIN = 15;
+const MAX_TENTATIVES = 5;
+
+// POST /auth/forgot-password  { identifiant (email ou nom d'utilisateur) }
+// Répond toujours 200 : on ne révèle pas si le compte existe.
+router.post('/forgot-password', async (req, res) => {
+  const { identifiant } = req.body || {};
+  if (!identifiant) return fail(res, 400, 'CHAMPS_MANQUANTS', 'identifiant requis');
+
+  try {
+    const id = identifiant.trim().toLowerCase();
+    const { rows } = await pool.query(
+      'SELECT id, prenom, email FROM utilisateur WHERE email = $1 OR lower(nom_util) = $1',
+      [id]
+    );
+    const user = rows[0];
+    if (user) {
+      const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+      const codeHash = await bcrypt.hash(code, 8);
+      await pool.query(
+        `INSERT INTO reset_mdp (utilisateur_id, code_hash, expire_at)
+         VALUES ($1, $2, now() + ($3 || ' minutes')::interval)
+         ON CONFLICT (utilisateur_id)
+         DO UPDATE SET code_hash = EXCLUDED.code_hash, expire_at = EXCLUDED.expire_at, tentatives = 0`,
+        [user.id, codeHash, String(CODE_TTL_MIN)]
+      );
+      try {
+        await sendMail({
+  to: user.email,
+  subject: `${code} est votre code de réinitialisation MediTrack`,
+  text:
+    `Bonjour ${user.prenom},\n\n` +
+    `Votre code de réinitialisation MediTrack : ${code}\n` +
+    `Il est valable ${CODE_TTL_MIN} minutes.\n\n` +
+    `Si vous n'êtes pas à l'origine de cette demande, ignorez ce message.\n\n` +
+    `L'équipe MediTrack`,
+  html:
+    `<p>Bonjour ${user.prenom},</p>` +
+    `<p>Votre code de réinitialisation MediTrack :</p>` +
+    `<p style="font-size:24px;font-weight:bold;letter-spacing:4px">${code}</p>` +
+    `<p>Il est valable ${CODE_TTL_MIN} minutes.</p>` +
+    `<p>Si vous n'êtes pas à l'origine de cette demande, ignorez ce message.</p>` +
+    `<p>L'équipe MediTrack</p>`,
+});
+
+      } catch (mailErr) {
+        console.error('forgot-password mail error:', mailErr.message);
+      }
+    }
+    return res.json({ ok: true });
+  } catch (err) {
+    console.error('forgot-password error:', err.message);
+    return fail(res, 500, 'ERREUR_SERVEUR', 'Erreur serveur');
+  }
+});
+
+// POST /auth/reset-password  { identifiant, code, password }
+router.post('/reset-password', async (req, res) => {
+  const { identifiant, code, password } = req.body || {};
+  if (!identifiant || !code || !password) {
+    return fail(res, 400, 'CHAMPS_MANQUANTS', 'identifiant, code et password requis');
+  }
+  if (password.length < 8) return fail(res, 400, 'MDP_COURT', 'Mot de passe : 8 caractères minimum');
+
+  try {
+    const id = identifiant.trim().toLowerCase();
+    const { rows } = await pool.query(
+      `SELECT u.id, r.code_hash, r.tentatives, (r.expire_at > now()) AS valide
+         FROM utilisateur u JOIN reset_mdp r ON r.utilisateur_id = u.id
+        WHERE u.email = $1 OR lower(u.nom_util) = $1`,
+      [id]
+    );
+    const r = rows[0];
+    if (!r || !r.valide || r.tentatives >= MAX_TENTATIVES) {
+      return fail(res, 400, 'CODE_INVALIDE', 'Code invalide ou expiré');
+    }
+    if (!(await bcrypt.compare(String(code).trim(), r.code_hash))) {
+      await pool.query('UPDATE reset_mdp SET tentatives = tentatives + 1 WHERE utilisateur_id = $1', [r.id]);
+      return fail(res, 400, 'CODE_INVALIDE', 'Code invalide ou expiré');
+    }
+
+    const hash = await bcrypt.hash(password, 10);
+    await pool.query('UPDATE utilisateur SET mdp_hash = $1 WHERE id = $2', [hash, r.id]);
+    await pool.query('DELETE FROM reset_mdp WHERE utilisateur_id = $1', [r.id]);
+    return res.json({ ok: true });
+  } catch (err) {
+    console.error('reset-password error:', err.message);
     return fail(res, 500, 'ERREUR_SERVEUR', 'Erreur serveur');
   }
 });
