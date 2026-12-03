@@ -2,7 +2,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 
-import { listerTraitementsRappels } from './api';
+import { listerRendezVous, listerTraitementsRappels } from './api';
 import type { TraitementApi, TraitementRappelApi } from './api';
 
 // ---------------------------------------------------------------------
@@ -15,15 +15,19 @@ export type Reglages = {
   delai: number; // minutes entre deux relances (et durée d'un report)
   nb: number; // nombre total de rappels avant l'arrêt
 };
-
 export const REGLAGES_DEFAUT: Reglages = { rappels: true, son: true, resume: false, delai: 10, nb: 3 };
 
 export type StatutSaisi = 'PRIS' | 'OUBLIE' | 'REPORTE';
 type Entree = { statut: StatutSaisi; jour: string; le: string; reporteJusqua?: string };
 export type Statuts = Record<string, Entree>;
 type Magasin = { reglages: Reglages; statuts: Statuts; patientsActifs: string[] };
+type RdvRappel = { id: string; dateRdv: string; medecin: string | null; rappelLe?: string | null };
 
 const FICHIER = `${FileSystem.documentDirectory}rappels.json`;
+
+// File d'attente : une seule planification à la fois
+// (l'accueil, la cloche et l'écran des rendez-vous peuvent l'appeler en même temps)
+let enCours: Promise<void> = Promise.resolve();
 
 async function lire(): Promise<Magasin> {
   try {
@@ -161,24 +165,29 @@ export async function initNotifications() {
       shouldSetBadge: false,
     }),
   });
+
   if (Platform.OS === 'android') {
     try {
-    await Notifications.setNotificationChannelAsync('rappels', {
-      name: 'Rappels de prise',
-      // eslint-disable-next-line import/namespace
-      importance: Notifications.AndroidImportance.MAX,
-      vibrationPattern: [0, 250, 250, 250],
-      sound: 'default',
-    });
-    await Notifications.setNotificationChannelAsync('rappels-silencieux', {
-      name: 'Rappels silencieux',
-      // eslint-disable-next-line import/namespace
-      importance: Notifications.AndroidImportance.DEFAULT,
-      sound: null,
-      enableVibrate: false,
-    });
+      await Notifications.setNotificationChannelAsync('rappels', {
+        name: 'Rappels de prise',
+        // eslint-disable-next-line import/namespace
+        importance: Notifications.AndroidImportance.MAX,
+        vibrationPattern: [0, 250, 250, 250],
+        sound: 'default',
+      });
     } catch (e) {
-      console.log('Canaux de notification indisponibles', e);
+      console.log('Canal "rappels" indisponible', e);
+    }
+    try {
+      await Notifications.setNotificationChannelAsync('rappels-silencieux', {
+        name: 'Rappels silencieux',
+        // LOW = pas de son par défaut, donc plus besoin de sound: null
+        // eslint-disable-next-line import/namespace
+        importance: Notifications.AndroidImportance.LOW,
+        enableVibrate: false,
+      });
+    } catch (e) {
+      console.log('Canal "rappels-silencieux" indisponible', e);
     }
   }
 }
@@ -192,8 +201,8 @@ async function permissionOk() {
 const JOURS_PLANIFIES = 3; // on planifie 3 jours à l'avance, re-planifié à chaque ouverture
 const MAX_PLANIFIEES = 60; // iOS limite à 64 notifications en attente
 
-// Annule tout puis re-planifie : le résultat dépend uniquement des traitements,
-// des statuts (PRIS/OUBLIE = plus de rappel, REPORTE = nouvelle heure) et des réglages.
+// Annule les rappels de prise puis les re-planifie : le résultat dépend uniquement des
+// traitements, des statuts (PRIS/OUBLIE = plus de rappel, REPORTE = nouvelle heure) et des réglages.
 async function planifier(traitements: TraitementApi[]) {
   try {
     // Ma fiche (toujours) + les patients suivis que j'ai activés sur ce téléphone
@@ -206,7 +215,12 @@ async function planifier(traitements: TraitementApi[]) {
     if (!source && traitements.length === 0) return; // serveur injoignable : on ne touche à rien
 
     await initNotifications();
-    await Notifications.cancelAllScheduledNotificationsAsync();
+    // on n'annule que les rappels de prise, pas ceux des rendez-vous (identifiants "rdv-...")
+    for (const n of await Notifications.getAllScheduledNotificationsAsync()) {
+      if (!n.identifier.startsWith('rdv-')) {
+        await Notifications.cancelScheduledNotificationAsync(n.identifier);
+      }
+    }
 
     const { reglages, statuts, patientsActifs } = await lire();
     const aPlanifier: TraitementApi[] = source
@@ -279,13 +293,64 @@ async function planifier(traitements: TraitementApi[]) {
   }
 }
 
-// File d'attente : une seule planification à la fois (Home et la cloche peuvent l'appeler en même temps)
-let enCours: Promise<void> = Promise.resolve();
 export function planifierRappels(traitements: TraitementApi[]) {
   enCours = enCours.then(() => planifier(traitements));
   return enCours;
 }
 
+// ---------------------------------------------------------------------
+//  Rappels de rendez-vous
+// ---------------------------------------------------------------------
+// Annule uniquement les anciens rappels "rdv-..." puis les re-planifie (identifiants stables :
+// pas de doublon même si la fonction est appelée à chaque ouverture d'un écran).
+async function planifierRdv(rdvs: RdvRappel[]) {
+  try {
+    if (!(await permissionOk())) return;
+    await initNotifications();
+    for (const n of await Notifications.getAllScheduledNotificationsAsync()) {
+      if (n.identifier.startsWith('rdv-')) await Notifications.cancelScheduledNotificationAsync(n.identifier);
+    }
+    const maintenant = new Date();
+    for (const r of rdvs) {
+      if (!r.rappelLe) continue;
+      const quand = new Date(r.rappelLe);
+      if (quand <= maintenant) continue;
+      const rdv = new Date(r.dateRdv);
+      await Notifications.scheduleNotificationAsync({
+        identifier: `rdv-${r.id}`,
+        content: {
+          title: 'Rappel de rendez-vous',
+          body: `${r.medecin} · ${ymdLocal(rdv)} à ${hhmm(rdv)}`,
+          sound: true,
+          data: { rdvId: r.id },
+        },
+        // eslint-disable-next-line import/namespace
+        trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: quand, channelId: 'rappels' },
+      });
+    }
+  } catch (e) {
+    console.log('Planification des rdv impossible', e);
+  }
+}
+
+// Passe par la même file d'attente que planifierRappels() : jamais deux planifications en même temps
+export function planifierRdvRappels(rdvs: RdvRappel[]) {
+  enCours = enCours.then(() => planifierRdv(rdvs));
+  return enCours;
+}
+
+// Pour l'écran d'accueil : recharge les rdv et replanifie
+export async function replanifierRdv() {
+  try {
+    await planifierRdvRappels(await listerRendezVous());
+  } catch {
+    // serveur injoignable : on ne touche à rien
+  }
+}
+
+// ---------------------------------------------------------------------
+//  Nettoyage / replanification
+// ---------------------------------------------------------------------
 // Vide les notifications planifiées et les statuts (déconnexion, accès refusé). Garde les réglages.
 export async function viderRappels() {
   try {
