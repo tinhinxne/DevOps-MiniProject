@@ -2,7 +2,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 
-import { listerRendezVous, listerTraitementsRappels } from './api';
+import { getMode, getSelectedPatient, listerRendezVous, listerTraitementsRappels } from './api';
 import type { TraitementApi, TraitementRappelApi } from './api';
 
 // ---------------------------------------------------------------------
@@ -310,6 +310,8 @@ async function planifierRdv(rdvs: RdvRappel[]) {
     for (const n of await Notifications.getAllScheduledNotificationsAsync()) {
       if (n.identifier.startsWith('rdv-')) await Notifications.cancelScheduledNotificationAsync(n.identifier);
     }
+    // En espace aidant, les rendez-vous sont ceux du patient choisi : on le nomme
+    const suivi = (await getMode()) === 'aidant' ? await getSelectedPatient() : null;
     const maintenant = new Date();
     for (const r of rdvs) {
       if (!r.rappelLe) continue;
@@ -319,7 +321,7 @@ async function planifierRdv(rdvs: RdvRappel[]) {
       await Notifications.scheduleNotificationAsync({
         identifier: `rdv-${r.id}`,
         content: {
-          title: 'Rappel de rendez-vous',
+          title: suivi ? `Rendez-vous de ${suivi.prenom}` : 'Rappel de rendez-vous',
           body: `${r.medecin} · ${ymdLocal(rdv)} à ${hhmm(rdv)}`,
           sound: true,
           data: { rdvId: r.id },
