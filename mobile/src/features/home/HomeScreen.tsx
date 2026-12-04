@@ -21,6 +21,7 @@ import { NotifBell } from '../../components/NotifBell';
 
 import { BadgeEtat, BoutonsPrise } from '../../components/DoseActions';
 import { useDoses } from '../../utils/useRappels';
+import { planifierRdvRappels } from '../../utils/rappels';
 import type { DoseEtat, StatutSaisi } from '../../utils/rappels';
 
 
@@ -221,6 +222,7 @@ const dateJour = new Date().toLocaleDateString('fr-FR', {
 
      listerRendezVous()
   .then((r) => {
+    planifierRdvRappels(r); // programme les notifications du téléphone
     if (!active) return;
     const maintenant = Date.now();
     const aVenir = r
