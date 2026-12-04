@@ -14,6 +14,8 @@ describe('Routes protégées : accès sans token', () => {
     '/medical',
     '/notes',
     '/rendez-vous',
+    '/prises',
+    '/prises/historique',
   ])('GET %s renvoie 401', async (chemin) => {
     const res = await request(app).get(chemin);
     expect(res.status).toBe(401);

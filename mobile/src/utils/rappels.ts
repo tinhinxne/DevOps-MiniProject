@@ -243,7 +243,7 @@ async function planifier(traitements: TraitementApi[]) {
           body: 'Ouvrez Maw3idi pour voir vos prises du jour.',
           sound: reglages.son,
         },
-        // eslint-disable-next-line import/namespace
+         
         trigger: { type: Notifications.SchedulableTriggerInputTypes.DAILY, hour: 21, minute: 0, channelId },
       });
       compteur++;
@@ -281,7 +281,7 @@ async function planifier(traitements: TraitementApi[]) {
               sound: reglages.son,
               data: { doseKey: dose.key },
             },
-            // eslint-disable-next-line import/namespace
+             
             trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: quand, channelId },
           });
           compteur++;
