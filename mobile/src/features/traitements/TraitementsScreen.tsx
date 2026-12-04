@@ -15,8 +15,8 @@ import * as ImagePicker from 'expo-image-picker';
 import { Href, useFocusEffect, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as SecureStore from 'expo-secure-store';
-import { planifierRappels } from '../../utils/rappels';
-import { REGLAGES_DEFAUT, lireReglages, replanifier, sauverReglages } from '../../utils/rappels';
+import { planifierRappels , REGLAGES_DEFAUT, lireReglages, replanifier, sauverReglages } from '../../utils/rappels';
+
 import type { Reglages } from '@/utils/rappels';
 
 import { Card } from '@/components/Card';

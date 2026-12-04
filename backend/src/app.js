@@ -15,6 +15,7 @@ app.use('/aidants', require('./routes/aidants'));
 app.use('/medical', require('./routes/medical'));
 app.use('/rendez-vous', require('./routes/rendezVous'));
 app.use('/notes', require('./routes/notes'));
+app.use('/prises', require('./routes/prises'));
 app.get('/health', async (req, res) => {
 
   try {
