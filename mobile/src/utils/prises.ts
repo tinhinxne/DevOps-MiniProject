@@ -1,0 +1,72 @@
+import * as SecureStore from '@/utils/secureStore';
+
+import { apiFetch } from './api';
+
+// Appels vers les routes /prises du backend (suivi des prises, patient et aidant).
+// Les droits viennent du token : un patient agit sur ses traitements,
+// un aidant sur ceux des patients qu'il suit.
+
+export type StatutPrise = 'EN_ATTENTE' | 'PRIS' | 'OUBLIE' | 'REPORTE';
+
+export type PriseServeur = {
+  id: string;
+  traitementId: string;
+  datePrevue: string; // ISO (UTC)
+  statut: StatutPrise;
+  confirmeLe: string | null;
+  reporteJusqua: string | null;
+  nom?: string;
+  dosage?: string | null;
+  quantite?: number;
+};
+
+export type HistoriquePrises = {
+  jours: number;
+  pris: number;
+  oublie: number;
+  reporte: number;
+  enAttente: number;
+  tauxObservance: number | null; // en %, null s'il n'y a rien à comparer
+};
+
+async function authHeaders() {
+  const token = await SecureStore.getItemAsync('token');
+  return { 'Content-Type': 'application/json', Authorization: `Bearer ${token ?? ''}` };
+}
+
+// Enregistre (ou met à jour) l'état d'une prise.
+// datePrevue : l'instant exact de la prise, ex. dose.date.toISOString() (toujours avec fuseau).
+export async function enregistrerPrise(body: {
+  traitementId: string;
+  datePrevue: string;
+  statut: StatutPrise;
+  confirmeLe?: string;
+  reporteJusqua?: string; // obligatoire pour REPORTE
+}): Promise<PriseServeur> {
+  const data = await apiFetch('/prises', {
+    method: 'PUT',
+    headers: await authHeaders(),
+    body: JSON.stringify(body),
+  });
+  return data.prise;
+}
+
+// Prises enregistrées pour un patient entre debut (inclus) et fin (exclu), 31 jours max.
+export async function listerPrises(
+  patientId: string,
+  debut: Date,
+  fin: Date,
+): Promise<{ prises: PriseServeur[]; derniereConfirmation: string | null }> {
+  const query =
+    `patientId=${encodeURIComponent(patientId)}` +
+    `&from=${encodeURIComponent(debut.toISOString())}` +
+    `&to=${encodeURIComponent(fin.toISOString())}`;
+  const data = await apiFetch(`/prises?${query}`, { headers: await authHeaders() });
+  return { prises: data.prises, derniereConfirmation: data.derniereConfirmation ?? null };
+}
+
+// Décompte des prises sur les N derniers jours (1 à 90) + taux d'observance.
+export async function historiquePrises(patientId: string, jours = 7): Promise<HistoriquePrises> {
+  const query = `patientId=${encodeURIComponent(patientId)}&jours=${jours}`;
+  return apiFetch(`/prises/historique?${query}`, { headers: await authHeaders() });
+}
