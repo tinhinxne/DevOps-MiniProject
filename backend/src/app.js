@@ -1,10 +1,23 @@
 require('dotenv').config({ quiet: true }); // doit rester tout en haut
 const express = require('express');
 const cors = require('cors');
+const helmet = require('helmet');
 const pool = require('./db');
 
 const app = express();
-app.use(cors());
+app.use(helmet());
+
+// CORS : l'app mobile n'envoie pas d'en-tête Origin (donc autorisée).
+// Pour un client web, lister les origines dans CORS_ORIGINS (séparées par des virgules).
+const allowedOrigins = (process.env.CORS_ORIGINS || '')
+  .split(',')
+  .map((o) => o.trim())
+  .filter(Boolean);
+app.use(
+  cors({
+    origin: (origin, cb) => cb(null, !origin || allowedOrigins.includes(origin)),
+  }),
+);
 app.use(express.json({ limit: '12mb' }));
 app.use('/auth', require('./routes/auth'));
 app.use('/patients', require('./routes/patients'));
