@@ -18,6 +18,7 @@ app.use(
     origin: (origin, cb) => cb(null, !origin || allowedOrigins.includes(origin)),
   }),
 );
+app.set('trust proxy', 1);
 app.use(express.json({ limit: '12mb' }));
 app.use('/auth', require('./routes/auth'));
 app.use('/patients', require('./routes/patients'));

@@ -12,6 +12,8 @@ const pool = require('../db');
 const requireAuth = require('../middleware/auth');
 const { validatePatients, addPatientsSuivis, listPatientsSuivis } = require('../lib/patients');
 
+const { loginLimiter, forgotLimiter, resetLimiter, registerLimiter } = require('../middleware/rateLimit');
+
 const router = express.Router();
 const ROLES = ['PATIENT', 'AIDANT'];
 
@@ -49,7 +51,7 @@ async function addRole(client, user, role, nom) {
 }
 
 // POST /auth/register  { nom_util, prenom, nom?, email, password, role, patients? }
-router.post('/register', async (req, res) => {
+router.post('/register', registerLimiter, async (req, res) => {
   const { nom_util, prenom, nom, email, password, role, patients } = req.body || {};
 
   if (!ROLES.includes(role)) return fail(res, 400, 'ROLE_INVALIDE', 'Rôle invalide');
@@ -125,7 +127,7 @@ router.post('/register', async (req, res) => {
 });
 
 // POST /auth/login  { identifiant (email ou nom d'utilisateur), password, role }
-router.post('/login', async (req, res) => {
+router.post('/login', loginLimiter, async (req, res) => {
   const { identifiant, password, role } = req.body || {};
 
   if (!ROLES.includes(role)) return fail(res, 400, 'ROLE_INVALIDE', 'Rôle invalide');
@@ -289,7 +291,7 @@ const MAX_TENTATIVES = 5;
 
 // POST /auth/forgot-password  { identifiant (email ou nom d'utilisateur) }
 // Répond toujours 200 : on ne révèle pas si le compte existe.
-router.post('/forgot-password', async (req, res) => {
+router.post('/forgot-password', forgotLimiter, async (req, res) => {
   const { identifiant } = req.body || {};
   if (!identifiant) return fail(res, 400, 'CHAMPS_MANQUANTS', 'identifiant requis');
 
@@ -341,7 +343,7 @@ router.post('/forgot-password', async (req, res) => {
 });
 
 // POST /auth/reset-password  { identifiant, code, password }
-router.post('/reset-password', async (req, res) => {
+router.post('/reset-password', resetLimiter, async (req, res) => {
   const { identifiant, code, password } = req.body || {};
   if (!identifiant || !code || !password) {
     return fail(res, 400, 'CHAMPS_MANQUANTS', 'identifiant, code et password requis');
