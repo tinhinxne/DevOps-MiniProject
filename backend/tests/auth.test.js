@@ -240,7 +240,10 @@ describe('POST /auth/register (cas supplémentaires)', () => {
 
 describe('POST /auth/add-role', () => {
   it('400 si le rôle est invalide', async () => {
-    const res = await request(app).post('/auth/add-role').send({ role: 'ADMIN' });
+    const res = await request(app)
+      .post('/auth/add-role')
+      .set(authHeader('PATIENT'))
+      .send({ role: 'ADMIN' });
     expect(res.status).toBe(400);
     expect(res.body.code).toBe('ROLE_INVALIDE');
   });
