@@ -7,7 +7,18 @@ const { metricsMiddleware, metricsHandler } = require('./lib/metrics');
 const pool = require('./db');
 
 const app = express();
-app.use(helmet());
+app.set('trust proxy', 1);
+// helmet ajoute « upgrade-insecure-requests » : on le garde seulement si PUBLIC_URL est en https
+const httpsOnly = (process.env.PUBLIC_URL || '').startsWith('https://');
+app.use(
+  helmet({
+    contentSecurityPolicy: {
+      useDefaults: true,
+      directives: { 'upgrade-insecure-requests': httpsOnly ? [] : null },
+    },
+  }),
+);
+
 app.use(httpLogger);
 app.use(metricsMiddleware);
 
@@ -22,7 +33,7 @@ app.use(
     origin: (origin, cb) => cb(null, !origin || allowedOrigins.includes(origin)),
   }),
 );
-app.set('trust proxy', 1);
+
 app.use(express.json({ limit: '12mb' }));
 app.use('/auth', require('./routes/auth'));
 app.use('/patients', require('./routes/patients'));

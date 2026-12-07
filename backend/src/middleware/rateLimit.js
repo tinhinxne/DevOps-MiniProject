@@ -22,4 +22,6 @@ module.exports = {
   resetLimiter: make(15, 10, 'TROP_DE_TENTATIVES', 'Trop de tentatives, réessayez dans quelques minutes'),
   // 20 créations de compte / heure
   registerLimiter: make(60, 20, 'TROP_DE_DEMANDES', 'Trop de demandes, réessayez plus tard'),
+    // 10 invitations / heure par IP (chaque invitation envoie un e-mail)
+  invitationLimiter: make(60, 10, 'TROP_DE_DEMANDES', 'Trop d’invitations, réessayez plus tard'),
 };
