@@ -6,8 +6,9 @@ services:
       POSTGRES_DB: medtrack
       POSTGRES_USER: ${DB_USER}
       POSTGRES_PASSWORD: ${DB_PASSWORD}
+      
     ports:
-      - "5432:5432"
+      - "5433:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./db/schema_postgresql.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
@@ -24,11 +25,20 @@ services:
       db:
         condition: service_healthy
     environment:
+      NODE_ENV: production
       DATABASE_URL: postgres://${DB_USER}:${DB_PASSWORD}@db:5432/medtrack
       JWT_SECRET: ${JWT_SECRET}
+      MAIL_USER: ${MAIL_USER}
+      MAIL_PASS: ${MAIL_PASS}
+      PUBLIC_URL: ${PUBLIC_URL}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      METRICS_TOKEN: ${METRICS_TOKEN:-}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
       PORT: 3000
     ports:
       - "3000:3000"
+    volumes:
+      - ./backend/uploads:/app/uploads
 
 volumes:
   pgdata:

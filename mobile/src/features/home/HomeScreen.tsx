@@ -1,31 +1,35 @@
+
 import { Ionicons } from '@expo/vector-icons';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Circle, Polyline } from 'react-native-svg';
 import { Card, GradientBox } from '../../components';
 import { colors, fontSize, radius, spacing } from '../../theme';
-import { useRouter,useFocusEffect } from 'expo-router';
+import { useRouter, useFocusEffect } from 'expo-router';
 import { useState, useCallback } from 'react';
-import { getSelectedPatient, type SelectedPatient } from '../../utils/api';
+import {
+  getMode,
+  getMyProfile,
+  getSelectedPatient,
+  type Mode,
+  listerRendezVous,
+  type RendezVousApi,
+  type SelectedPatient,
+} from '../../utils/api';
+import { formatShortDate, formatTime } from '../../utils/datetime';
 import { NotifBell } from '../../components/NotifBell';
-// ---- Données de démo (à remplacer par la vraie source plus tard) ----
-type Med = {
-  id: string;
-  letter: string;
-  name: string;
-  dose: string;
-  time: string;
-  bg: string;
-  fg: string;
-  taken?: boolean;
-  next?: boolean;
-};
 
-const MEDS: Med[] = [
-  { id: '1', letter: 'M', name: 'Metformine', dose: '500 mg · 1 comprimé', time: '08:00', bg: colors.tintBlue, fg: colors.brand, taken: true },
-  { id: '2', letter: 'V', name: 'Vitamine D3', dose: '1000 UI · 1 gélule', time: '12:30', bg: '#FEF3C7', fg: colors.warning, taken: true },
-  { id: '3', letter: 'A', name: 'Atorvastatine', dose: '20 mg · 1 comprimé', time: '20:00', bg: '#EDE9FE', fg: '#7C3AED', next: true },
-];
+import { BadgeEtat, BoutonsPrise } from '../../components/DoseActions';
+import { useDoses } from '../../utils/useRappels';
+import { planifierRdvRappels } from '../../utils/rappels';
+import type { DoseEtat, StatutSaisi } from '../../utils/rappels';
+
+
+
+// ---- Données de démo (à remplacer par la vraie source plus tard) ----
+
+
+
 
 type Period = 'week' | 'month';
 type Stats = {
@@ -53,6 +57,7 @@ const STATS: Record<Period, Stats> = {
 };
 
 const STREAK_DAYS = 7;
+const MAX_RDV_ACCUEIL = 3;
 
 // ---- Petits composants internes ----
 function Donut({ value }: { value: number }) {
@@ -98,6 +103,7 @@ function Sparkline({ data, color, dashed }: { data: number[]; color: string; das
     />
   );
 }
+
 function SectionHeader({
   title,
   action,
@@ -117,47 +123,53 @@ function SectionHeader({
   );
 }
 
-function ActionButton({ label, icon, tone }: { label: string; icon: keyof typeof Ionicons.glyphMap; tone: 'ok' | 'neutral' }) {
-  const ok = tone === 'ok';
-  return (
-    <Pressable style={[styles.action, ok ? styles.actionOk : styles.actionNeutral]}>
-      <Ionicons name={icon} size={14} color={ok ? colors.success : colors.textSoft} />
-      <Text style={[styles.actionText, { color: ok ? colors.success : colors.textSoft }]}>{label}</Text>
-    </Pressable>
-  );
-}
 
-function MedItem({ med }: { med: Med }) {
+
+const PALETTE = [
+  { bg: colors.tintBlue, fg: colors.brand },
+  { bg: '#FEF3C7', fg: colors.warning },
+  { bg: '#EDE9FE', fg: '#7C3AED' },
+];
+
+function MedItem({
+  dose,
+  index,
+  isNext,
+  onAction,
+}: {
+  dose: DoseEtat;
+  index: number;
+  isNext: boolean;
+  onAction: (s: StatutSaisi) => void;
+}) {
+  const p = PALETTE[index % PALETTE.length];
+  const actionnable = dose.etat === 'EN_ATTENTE' || (dose.etat === 'A_VENIR' && isNext);
   return (
     <Card style={styles.medCard}>
       <View style={styles.medRow}>
-        <View style={[styles.avatar, { backgroundColor: med.bg }]}>
-          <Text style={[styles.avatarText, { color: med.fg }]}>{med.letter}</Text>
+        <View style={[styles.avatar, { backgroundColor: p.bg }]}>
+          <Text style={[styles.avatarText, { color: p.fg }]}>{dose.nom.charAt(0).toUpperCase()}</Text>
         </View>
         <View style={styles.flex}>
           <View style={styles.medNameRow}>
-            <Text style={styles.medName}>{med.name}</Text>
-            {med.taken && (
-              <View style={styles.badge}>
-                <Text style={styles.badgeText}>Pris</Text>
-              </View>
-            )}
+            <Text style={styles.medName}>{dose.nom}</Text>
+            <BadgeEtat etat={dose.etat} reporteJusqua={dose.reporteJusqua} />
           </View>
-          <Text style={styles.medDose}>{med.dose}</Text>
+          <Text style={styles.medDose}>
+            {[dose.dosage, `${dose.quantite} cp`].filter(Boolean).join(' · ')}
+          </Text>
         </View>
-        <Text style={styles.medTime}>{med.time}</Text>
+        <Text style={styles.medTime}>{dose.heure}</Text>
       </View>
 
-      {med.next && (
+      {actionnable && (
         <>
-          <View style={styles.actionsRow}>
-            <ActionButton label="Pris" icon="checkmark" tone="ok" />
-            <ActionButton label="Reporter" icon="time-outline" tone="neutral" />
-            <ActionButton label="Oublié" icon="close" tone="neutral" />
-          </View>
-          <View style={styles.reminder}>
-            <Text style={styles.reminderText}>Rappel prévu dans 20 minutes</Text>
-          </View>
+          <BoutonsPrise onAction={onAction} />
+          {dose.etat === 'A_VENIR' && (
+            <View style={styles.reminder}>
+              <Text style={styles.reminderText}>Rappel prévu à {dose.heure}</Text>
+            </View>
+          )}
         </>
       )}
     </Card>
@@ -168,150 +180,239 @@ function MedItem({ med }: { med: Med }) {
 export function HomeScreen() {
   const router = useRouter();
   const [suivi, setSuivi] = useState<SelectedPatient | null>(null);
-useFocusEffect(
-  useCallback(() => {
-    getSelectedPatient().then(setSuivi);
-  }, [])
-);
+  const [firstName, setFirstName] = useState<string | null>(null);
+  const [mode, setMode] = useState<Mode>('patient');
+  // « Vous suivez » seulement en espace aidant
+  const suiviAffiche = mode === 'aidant' ? suivi : null;
+
+  const { doses, nbEnAttente, agir } = useDoses();
+const pris = doses.filter((d) => d.etat === 'PRIS').length;
+const restantes = doses.filter((d) => d.etat !== 'PRIS' && d.etat !== 'OUBLIE').length;
+const pctJour = doses.length ? Math.round((pris / doses.length) * 100) : 0;
+const idxNext = doses.findIndex((d) => d.etat === 'A_VENIR');
+const dateJour = new Date().toLocaleDateString('fr-FR', {
+  weekday: 'long',
+  day: 'numeric',
+  month: 'long',
+});
+
+  const [rdvs, setRdvs] = useState<RendezVousApi[]>([]);
+
+
+  // À chaque retour sur l'écran : patient suivi, prénom, prochains rdv
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+
+      getMode().then((m) => {
+        if (active) setMode(m);
+      });
+
+      getSelectedPatient().then((p) => {
+        if (active) setSuivi(p);
+      });
+
+      getMyProfile()
+        .then((p) => {
+          if (active) setFirstName(p.prenom);
+        })
+        .catch(() => {
+          // non connecté ou serveur injoignable : on garde « Bonjour » tout court
+        });
+
+     listerRendezVous()
+  .then((r) => {
+    planifierRdvRappels(r); // programme les notifications du téléphone
+    if (!active) return;
+    const maintenant = Date.now();
+    const aVenir = r
+      .filter((x) => new Date(x.dateRdv).getTime() >= maintenant)
+      .sort((a, b) => new Date(a.dateRdv).getTime() - new Date(b.dateRdv).getTime());
+    setRdvs(aVenir.slice(0, MAX_RDV_ACCUEIL));
+  })
+  .catch(() => {
+    if (active) setRdvs([]);
+  });
+  
+
+      return () => {
+        active = false;
+      };
+    }, [])
+  );
+
   const [period, setPeriod] = useState<Period>('week');
-const [pickerOpen, setPickerOpen] = useState(false);
-const s = STATS[period];
-const rate = Math.round((s.correct / (s.correct + s.missed + s.postponed)) * 100);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const s = STATS[period];
+  const rate = Math.round((s.correct / (s.correct + s.missed + s.postponed)) * 100);
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         {/* En-tête */}
         <View style={styles.header}>
-  <View>
-    <Text style={styles.hello}>{suivi ? 'Vous suivez' : 'Bonjour Camille'}</Text>
-    <Text style={styles.title}>
-      {suivi ? `${suivi.prenom} ${suivi.nom}` : 'Votre journée'}
-    </Text>
-    {suivi && (
-      <Pressable hitSlop={8} onPress={() => router.push('/patient-suivi')}>
-        <Text style={styles.sectionAction}>Changer de patient ›</Text>
-      </Pressable>
-    )}
-  </View>
-  {/* unread garde le petit point rouge (enlève-le pour ne plus l'afficher). */}
-  <NotifBell unread onPress={() => {}} />
-</View>
+          <View>
+            <Text style={styles.hello}>
+              {suiviAffiche ? 'Vous suivez' : firstName ? `Bonjour ${firstName}` : 'Bonjour'}
+            </Text>
+            <Text style={styles.title}>
+              {suiviAffiche ? `${suiviAffiche.prenom} ${suiviAffiche.nom}` : 'Votre journée'}
+            </Text>
+            {suiviAffiche && (
+              <Pressable hitSlop={8} onPress={() => router.push('/patient-suivi')}>
+                <Text style={styles.sectionAction}>Changer de patient ›</Text>
+              </Pressable>
+            )}
+          </View>
+          {/* unread garde le petit point rouge (enlève-le pour ne plus l'afficher). */}
+          <NotifBell
+  unread={nbEnAttente > 0}
+  onPress={() => router.push('/boite-notifications' as never)}
+/>
+        </View>
 
         {/* Carte dégradée : prises à venir */}
         <GradientBox
-  from={colors.brandStart}
-  to={colors.brandEnd}
-  radius={radius.lg}
-  style={styles.hero}
->
+          from={colors.brandStart}
+          to={colors.brandEnd}
+          radius={radius.lg}
+          style={styles.hero}
+        >
           <View style={styles.heroTop}>
             <View>
-              <Text style={styles.heroDate}>Mardi 24 juin</Text>
-              <Text style={styles.heroTitle}>2 prises à venir</Text>
+              <Text style={styles.heroDate}>{dateJour.charAt(0).toUpperCase() + dateJour.slice(1)}</Text>
+              <Text style={styles.heroTitle}>
+  {doses.length === 0
+    ? 'Aucune prise aujourd\'hui'
+    : restantes === 0
+      ? 'Tout est fait 🎉'
+      : `${restantes} prise${restantes > 1 ? 's' : ''} restante${restantes > 1 ? 's' : ''}`}
+</Text>
             </View>
             <View style={styles.heroIcon}>
               <Ionicons name="calendar-outline" size={18} color={colors.white} />
             </View>
           </View>
           <View style={styles.track}>
-            <View style={[styles.fill, { width: '33%' }]} />
+            <View style={[styles.fill, { width: `${pctJour}%` }]} />
           </View>
           <View style={styles.heroBottom}>
-            <Text style={styles.heroSmall}>1 sur 3 prises</Text>
-            <Text style={styles.heroSmall}>33%</Text>
+            <Text style={styles.heroSmall}>{pris} sur {doses.length} prises</Text>
+<Text style={styles.heroSmall}>{pctJour}%</Text>
           </View>
         </GradientBox>
 
-     {/* Observance */}
-<Card style={styles.card}>
-  <View style={styles.obsHeader}>
-    <View style={styles.obsTitleRow}>
-      <View style={styles.smallIcon}>
-        <Ionicons name="stats-chart-outline" size={14} color={colors.brand} />
-      </View>
-      <Text style={styles.cardTitle}>Mon observance</Text>
-    </View>
-    <Pressable hitSlop={8} onPress={() => setPickerOpen((o) => !o)}>
-      <Text style={styles.period}>{s.label} {pickerOpen ? '▴' : '▾'}</Text>
-    </Pressable>
-  </View>
-
-  {pickerOpen && (
-    <View style={styles.periodRow}>
-      {(Object.keys(STATS) as Period[]).map((p) => (
-        <Pressable
-          key={p}
-          onPress={() => { setPeriod(p); setPickerOpen(false); }}
-          style={[styles.periodChip, p === period && styles.periodChipActive]}
-        >
-          <Text style={[styles.periodChipText, p === period && styles.periodChipTextActive]}>
-            {STATS[p].label}
-          </Text>
-        </Pressable>
-      ))}
-    </View>
-  )}
-
-  <View style={styles.obsBody}>
-    <View style={styles.donutCol}>
-      <Donut value={rate} />
-      <View style={styles.streak}>
-        <Ionicons name="flame" size={12} color={colors.warning} />
-        <Text style={styles.streakText}>Série : {STREAK_DAYS} jours sans oubli</Text>
-      </View>
-    </View>
-    <View style={styles.flex}>
-      <View style={styles.legend}>
-        <View style={[styles.legendDot, { backgroundColor: colors.success }]} />
-        <Text style={styles.legendText}>Prises confirmées</Text>
-        <View style={[styles.legendDot, { backgroundColor: colors.border }]} />
-        <Text style={styles.legendText}>Total</Text>
-      </View>
-      <Svg width={150} height={56}>
-        <Sparkline data={s.total} color={colors.border} dashed />
-        <Sparkline data={s.confirmed} color={colors.success} />
-      </Svg>
-      <View style={styles.counters}>
-        <Text style={[styles.counter, { color: colors.success }]}>
-          {s.correct} correcte{s.correct > 1 ? 's' : ''}
-        </Text>
-        <Text style={[styles.counter, { color: colors.danger }]}>
-          {s.missed} oubli{s.missed > 1 ? 's' : ''}
-        </Text>
-        <Text style={[styles.counter, { color: colors.textSoft }]}>
-          {s.postponed} reportée{s.postponed > 1 ? 's' : ''}
-        </Text>
-      </View>
-    </View>
-  </View>
-</Card>
-
-                {/* Prochain rendez-vous */}
-        <SectionHeader
-          title="Prochain rendez-vous"
-          action="Voir tout ›"
-          onPress={() => router.push('/rdv-notes')}
-        />
+        {/* Observance */}
         <Card style={styles.card}>
-          <View style={styles.apptRow}>
-            <View style={styles.smallIcon}>
-              <Ionicons name="calendar-outline" size={16} color={colors.brand} />
+          <View style={styles.obsHeader}>
+            <View style={styles.obsTitleRow}>
+              <View style={styles.smallIcon}>
+                <Ionicons name="stats-chart-outline" size={14} color={colors.brand} />
+              </View>
+              <Text style={styles.cardTitle}>Mon observance</Text>
+            </View>
+            <Pressable hitSlop={8} onPress={() => setPickerOpen((o) => !o)}>
+              <Text style={styles.period}>{s.label} {pickerOpen ? '▴' : '▾'}</Text>
+            </Pressable>
+          </View>
+
+          {pickerOpen && (
+            <View style={styles.periodRow}>
+              {(Object.keys(STATS) as Period[]).map((p) => (
+                <Pressable
+                  key={p}
+                  onPress={() => { setPeriod(p); setPickerOpen(false); }}
+                  style={[styles.periodChip, p === period && styles.periodChipActive]}
+                >
+                  <Text style={[styles.periodChipText, p === period && styles.periodChipTextActive]}>
+                    {STATS[p].label}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+          )}
+
+          <View style={styles.obsBody}>
+            <View style={styles.donutCol}>
+              <Donut value={rate} />
+              <View style={styles.streak}>
+                <Ionicons name="flame" size={12} color={colors.warning} />
+                <Text style={styles.streakText}>Série : {STREAK_DAYS} jours sans oubli</Text>
+              </View>
             </View>
             <View style={styles.flex}>
-              <Text style={styles.apptDate}>15 nov. 2026 · 10:30</Text>
-              <Text style={styles.apptDoc}>Dr. Benali · Cardiologue</Text>
+              <View style={styles.legend}>
+                <View style={[styles.legendDot, { backgroundColor: colors.success }]} />
+                <Text style={styles.legendText}>Prises confirmées</Text>
+                <View style={[styles.legendDot, { backgroundColor: colors.border }]} />
+                <Text style={styles.legendText}>Total</Text>
+              </View>
+              <Svg width={150} height={56}>
+                <Sparkline data={s.total} color={colors.border} dashed />
+                <Sparkline data={s.confirmed} color={colors.success} />
+              </Svg>
+              <View style={styles.counters}>
+                <Text style={[styles.counter, { color: colors.success }]}>
+                  {s.correct} correcte{s.correct > 1 ? 's' : ''}
+                </Text>
+                <Text style={[styles.counter, { color: colors.danger }]}>
+                  {s.missed} oubli{s.missed > 1 ? 's' : ''}
+                </Text>
+                <Text style={[styles.counter, { color: colors.textSoft }]}>
+                  {s.postponed} reportée{s.postponed > 1 ? 's' : ''}
+                </Text>
+              </View>
             </View>
-            <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
           </View>
         </Card>
 
+        {/* Prochains rendez-vous (3 max) */}
+        <SectionHeader
+          title="Prochains rendez-vous"
+          action="Voir tout ›"
+          onPress={() => router.push('/rdv-notes')}
+        />
+        {rdvs.length === 0 ? (
+          <Card style={styles.card}>
+            <Text style={styles.apptDoc}>Aucun rendez-vous à venir</Text>
+          </Card>
+        ) : (
+          rdvs.map((r) => {
+            const d = new Date(r.dateRdv);
+            return (
+              <Card key={r.id} style={styles.card}>
+                <Pressable style={styles.apptRow} onPress={() => router.push('/rdv-notes')}>
+                  <View style={styles.smallIcon}>
+                    <Ionicons name="calendar-outline" size={16} color={colors.brand} />
+                  </View>
+                  <View style={styles.flex}>
+                    <Text style={styles.apptDate}>
+                      {formatShortDate(d)} · {formatTime(d)}
+                    </Text>
+                  
+
+                    <Text style={styles.apptDoc}>
+                      {[r.medecin, r.specialite].filter(Boolean).join(' · ') || 'Médecin non précisé'}
+                    </Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+                </Pressable>
+              </Card>
+            );
+          })
+        )}
+
         {/* Prises du jour */}
-        <SectionHeader title="Prises du jour" action="Voir l'historique" />
+        <SectionHeader
+  title="Prises du jour"
+  action="Voir l'historique"
+  onPress={() => router.push('/suivi')}
+/>
         <View style={styles.medList}>
-          {MEDS.map((m) => (
-            <MedItem key={m.id} med={m} />
-          ))}
-        </View>
+  {doses.length === 0 && <Text style={styles.medDose}>Aucune prise prévue aujourd&apos;hui.</Text>}
+  {doses.map((d, i) => (
+    <MedItem key={d.key} dose={d} index={i} isNext={i === idxNext} onAction={(s) => agir(d, s)} />
+  ))}
+</View>
       </ScrollView>
     </SafeAreaView>
   );
@@ -363,17 +464,17 @@ const styles = StyleSheet.create({
   donutText: { position: 'absolute', fontSize: fontSize.lg, fontWeight: '800', color: colors.text },
   donutCaption: { fontSize: 11, fontWeight: '600', color: colors.success },
   streak: { flexDirection: 'row', alignItems: 'center', gap: 4, maxWidth: 110 },
-streakText: { fontSize: 11, fontWeight: '600', color: colors.success, textAlign: 'center' },
-periodRow: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.sm },
-periodChip: {
-  paddingHorizontal: spacing.md, paddingVertical: 6,
-  borderRadius: radius.pill, backgroundColor: colors.tintBlue,
-},
-periodChipActive: { backgroundColor: colors.brand },
-periodChipText: { fontSize: 12, fontWeight: '600', color: colors.brand },
-periodChipTextActive: { color: colors.white },
-counters: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.sm },
-counter: { fontSize: 11, fontWeight: '700' },
+  streakText: { fontSize: 11, fontWeight: '600', color: colors.success, textAlign: 'center' },
+  periodRow: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.sm },
+  periodChip: {
+    paddingHorizontal: spacing.md, paddingVertical: 6,
+    borderRadius: radius.pill, backgroundColor: colors.tintBlue,
+  },
+  periodChipActive: { backgroundColor: colors.brand },
+  periodChipText: { fontSize: 12, fontWeight: '600', color: colors.brand },
+  periodChipTextActive: { color: colors.white },
+  counters: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.sm },
+  counter: { fontSize: 11, fontWeight: '700' },
   legend: { flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: spacing.sm, flexWrap: 'wrap' },
   legendDot: { width: 8, height: 8, borderRadius: 4 },
   legendText: { fontSize: 10, color: colors.textSoft, marginRight: spacing.sm },

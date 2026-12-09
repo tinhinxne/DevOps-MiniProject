@@ -1,10 +1,15 @@
-name: CI
+name: CI backend
 
 on:
   push:
     branches: [main, develop]
+    paths: ['backend/**', '.github/workflows/ci.yml']
   pull_request:
     branches: [main, develop]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   backend:
@@ -14,7 +19,6 @@ jobs:
         working-directory: backend
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-node@v4
         with:
           node-version: 20
@@ -22,4 +26,14 @@ jobs:
           cache-dependency-path: backend/package-lock.json
 
       - run: npm ci
+      - run: npm run lint
+      - run: npm run build --if-present
       - run: npm test
+      - run: npm audit --audit-level=high
+
+  docker:
+    needs: backend          # ne tourne que si le job précédent est vert
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t myapp-backend ./backend

@@ -1,8 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
-import * as ImagePicker from 'expo-image-picker';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useState } from 'react';
 import {
+  Alert,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -11,49 +11,92 @@ import {
   Text,
   View,
 } from 'react-native';
-import { Alert } from 'react-native'; // ou ajoute Alert à ton import react-native existant
+import { SafeAreaView } from 'react-native-safe-area-context';
+
 import { medicaments } from '../traitements/mock';
 import { detecterInteractions, Interaction } from './interactions';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button, DateTimeField, Input } from '../../components';
 import { colors, fontSize, radius, spacing } from '../../theme';
 import { formatTime } from '../../utils/datetime';
-import { addManualMedication, FREQUENCES, getHabitMoments, Moment } from '../saisie_manuelle/mock';
+import { FREQUENCES, getHabitMoments, Moment } from '../saisie_manuelle/mock';
+import { creerTraitement, modifierTraitement } from '../../utils/api';
+import { momentDepuisLabel, ymd } from '../../utils/traitement';
 import { SelectField } from '../saisie_manuelle/SelectField';
 
 const DEFAULT_CUSTOM_TIME = new Date(2000, 0, 1, 15, 30);
 const fmtDate = (d: Date) => d.toLocaleDateString('fr-FR');
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function ConfigurerPriseScreen() {
   const router = useRouter();
-  // Valeurs de démonstration si on arrive sans paramètres
   const params = useLocalSearchParams<{
+    id?: string; // présent = mode modification
     nom?: string;
     dosage?: string;
     dci?: string;
     forme?: string;
+    ordonnanceId?: string;
+    patientId?: string;
+    unites?: string;
+    tailles?: string;
+    quantite?: string;
+    dureeJours?: string;
+    stockRestant?: string;
+    instructions?: string;
+    rappels?: string;
+    dateDebut?: string; // AAAA-MM-JJ
   }>();
+  const modeEdition = !!params.id;
+
+  // Valeurs de démonstration seulement en création
   const nom = params.nom ?? 'Doliprane';
   const dosage = params.dosage ?? '500 mg';
-  const dci = params.dci ?? 'paracétamol';
-  const forme = (params.forme ?? 'comprimé').toLowerCase();
+  const dci = params.dci ?? (modeEdition ? '' : 'paracétamol');
+  const forme = (params.forme ?? (modeEdition ? '' : 'comprimé')).toLowerCase();
+  const tailles = (params.tailles ?? '').split(',').filter(Boolean);
 
-  const [moments, setMoments] = useState<Moment[]>(getHabitMoments());
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const rappelsInit: { moment: string; heure: string }[] = (() => {
+    try {
+      return params.rappels ? JSON.parse(params.rappels) : [];
+    } catch {
+      return [];
+    }
+  })();
+
+  const [moments, setMoments] = useState<Moment[]>(() => {
+    const base = getHabitMoments();
+    // heures déjà utilisées par le médicament mais absentes des habitudes -> on les ajoute
+    const extra = rappelsInit
+      .filter((r) => !base.some((m) => m.time === r.heure))
+      .map((r) => ({ id: `perso-${r.heure}`, label: 'Perso', time: r.heure }));
+    return [...base, ...extra];
+  });
+  const [selectedIds, setSelectedIds] = useState<string[]>(() => {
+    const base = getHabitMoments();
+    return rappelsInit.map((r) => base.find((m) => m.time === r.heure)?.id ?? `perso-${r.heure}`);
+  });
   const [customTime, setCustomTime] = useState<Date>(DEFAULT_CUSTOM_TIME);
-  const [quantity, setQuantity] = useState(1);
+  const [quantity, setQuantity] = useState(Number(params.quantite) || 1);
   const [frequence, setFrequence] = useState(FREQUENCES[0]);
-  const [days, setDays] = useState(7);
-  const [startDate, setStartDate] = useState<Date>(new Date());
-  const [instructions, setInstructions] = useState('');
-  const [photoUri, setPhotoUri] = useState<string | null>(null);
+  const [days, setDays] = useState(Number(params.dureeJours) || 7);
+  const [boites, setBoites] = useState(1);
+  const [parBoite, setParBoite] = useState(
+    params.unites ?? (modeEdition ? params.stockRestant ?? '' : ''),
+  );
+  const [startDate, setStartDate] = useState<Date>(
+    params.dateDebut ? new Date(`${params.dateDebut.slice(0, 10)}T00:00:00`) : new Date(),
+  );
+  const [instructions, setInstructions] = useState(params.instructions ?? '');
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+
   const interactions = detecterInteractions(
-  { nom, dci },
-  medicaments.map((m) => ({ nom: m.nom })),
-);
-const alerte = interactions[0];
-  const plural = (n: number) => (n > 1 && !forme.endsWith('s') ? `${forme}s` : forme);
+    { nom, dci },
+    medicaments.map((m) => ({ nom: m.nom })),
+  );
+  const alerte = interactions[0];
+  const unite = !forme || forme.length > 14 ? 'unité' : forme;
+  const plural = (n: number) => (n > 1 && !unite.endsWith('s') ? `${unite}s` : unite);
   const prisesParJour = selectedIds.length;
   const total = prisesParJour * quantity * days;
   const finPrevue = new Date(startDate);
@@ -74,49 +117,71 @@ const alerte = interactions[0];
     setSelectedIds((cur) => [...cur, id]);
   };
 
-  const choisirPhoto = async () => {
-    const res = await ImagePicker.launchImageLibraryAsync({ quality: 0.8 });
-    if (!res.canceled) setPhotoUri(res.assets[0].uri);
+  const enregistrer = async () => {
+    const choisis = moments
+      .filter((m) => selectedIds.includes(m.id))
+      .sort((a, b) => a.time.localeCompare(b.time));
+
+    // La colonne ordonnance_id est un UUID : on n'envoie que les vrais ids du serveur.
+    const ordonnanceId =
+      params.ordonnanceId && UUID_RE.test(params.ordonnanceId) ? params.ordonnanceId : undefined;
+
+    // Stock = nombre de boîtes × unités par boîte
+    const unites = parseInt(parBoite, 10);
+    const stockRestant = unites > 0 ? boites * unites : undefined;
+
+    try {
+      setSaving(true);
+      setError('');
+      const payload = {
+        ordonnanceId,
+        nom,
+        // en modification, on n'envoie dci/forme que si on les connaît (évite d'écraser)
+        dci: dci || undefined,
+        dosage,
+        forme: forme || undefined,
+        frequence,
+        stockRestant,
+        dureeJours: days,
+        quantite: quantity,
+        dateDebut: ymd(startDate),
+        instructions: instructions.trim(),
+        rappels: choisis.map((m) => ({ moment: momentDepuisLabel(m.label), heure: m.time })),
+        source: ordonnanceId ? 'ORDONNANCE' : 'MANUEL',
+      };
+
+      if (params.id) {
+        await modifierTraitement(params.id, payload);
+      } else {
+        // patientId absent => creerTraitement prend le patient sélectionné sur le téléphone
+        await creerTraitement({ patientId: params.patientId, ...payload });
+      }
+      router.replace('/ordonnances');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Erreur inconnue');
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const enregistrer = () => {
-  const times = moments
-    .filter((m) => selectedIds.includes(m.id))
-    .map((m) => m.time)
-    .sort();
-  addManualMedication({
-    name: nom,
-    dosage,
-    forme,
-    times,
-    frequence,
-    durationDays: days,
-    quantity,
-    startDate: startDate.toISOString(),
-    instructions: instructions.trim(),
-  });
-  setError('');
-  router.replace('/ordonnances');
-};
-
-const handleSave = () => {
-  if (selectedIds.length === 0) {
-    setError('Choisis au moins un moment de prise.');
-    return;
-  }
-  if (alerte?.gravite === 'rouge') {
-    Alert.alert(
-      'Interaction grave',
-      `${alerte.message}\n\nVoulez-vous quand même l'ajouter ?`,
-      [
-        { text: 'Annuler', style: 'cancel' },
-        { text: 'Ajouter quand même', style: 'destructive', onPress: enregistrer },
-      ],
-    );
-    return;
-  }
-  enregistrer();
-};
+  const handleSave = () => {
+    if (selectedIds.length === 0) {
+      setError('Choisis au moins un moment de prise.');
+      return;
+    }
+    if (alerte?.gravite === 'rouge') {
+      Alert.alert(
+        'Interaction grave',
+        `${alerte.message}\n\nVoulez-vous quand même l'ajouter ?`,
+        [
+          { text: 'Annuler', style: 'cancel' },
+          { text: 'Ajouter quand même', style: 'destructive', onPress: enregistrer },
+        ],
+      );
+      return;
+    }
+    enregistrer();
+  };
 
   return (
     <SafeAreaView style={styles.safe}>
@@ -140,7 +205,9 @@ const handleSave = () => {
               <Ionicons name="chevron-back" size={20} color={colors.brandDeep} />
             </Pressable>
             <View style={styles.flex}>
-              <Text style={styles.title}>Configurer la prise</Text>
+              <Text style={styles.title}>
+                {modeEdition ? 'Modifier la prise' : 'Configurer la prise'}
+              </Text>
               <Text style={styles.subtitle}>Précisez comment prendre le médicament</Text>
             </View>
           </View>
@@ -156,18 +223,22 @@ const handleSave = () => {
               <Text style={styles.medName}>
                 {nom} {dosage}
               </Text>
-              <Text style={styles.medMeta}>
-                DCI · {dci} · {forme}
-              </Text>
+              {!!(dci || forme) && (
+                <Text style={styles.medMeta}>
+                  {[dci && `DCI · ${dci}`, forme].filter(Boolean).join(' · ')}
+                </Text>
+              )}
             </View>
-            <View style={styles.medSide}>
-              <View style={styles.badge}>
-                <Text style={styles.badgeText}>Référentiel</Text>
+            {!modeEdition && (
+              <View style={styles.medSide}>
+                <View style={styles.badge}>
+                  <Text style={styles.badgeText}>Référentiel</Text>
+                </View>
+                <Pressable onPress={() => router.back()} hitSlop={8} accessibilityRole="button">
+                  <Text style={styles.change}>Changer</Text>
+                </Pressable>
               </View>
-              <Pressable onPress={() => router.back()} hitSlop={8} accessibilityRole="button">
-                <Text style={styles.change}>Changer</Text>
-              </Pressable>
-            </View>
+            )}
           </View>
 
           <Text style={styles.label}>Moments de prise (heures de « Mes habitudes »)</Text>
@@ -197,6 +268,7 @@ const handleSave = () => {
             <Button title="Ajouter" variant="outline" onPress={handleAddCustom} />
           </View>
 
+          {/* Quantité par prise / Fréquence */}
           <View style={styles.row}>
             <View style={styles.flex}>
               <Text style={styles.label}>Quantité par prise</Text>
@@ -217,6 +289,7 @@ const handleSave = () => {
             </View>
           </View>
 
+          {/* Durée / Date de début */}
           <View style={styles.row}>
             <View style={styles.flex}>
               <Text style={styles.label}>Durée</Text>
@@ -238,6 +311,44 @@ const handleSave = () => {
             </View>
           </View>
 
+          {/* Nombre de boîtes / Unités par boîte */}
+          <View style={styles.row}>
+            <View style={styles.flex}>
+              <Text style={styles.label}>Nombre de boîtes</Text>
+              <Stepper
+                label={`${boites} boîte${boites > 1 ? 's' : ''}`}
+                onMinus={() => setBoites((b) => Math.max(1, b - 1))}
+                onPlus={() => setBoites((b) => Math.min(20, b + 1))}
+              />
+            </View>
+            <View style={styles.flex}>
+              <Input
+                label="Unités par boîte"
+                labelColor={colors.brandDeep}
+                value={parBoite}
+                onChangeText={(t: string) => setParBoite(t.replace(/[^0-9]/g, ''))}
+                keyboardType="number-pad"
+                placeholder="16"
+              />
+            </View>
+          </View>
+
+          {tailles.length > 1 && (
+            <View style={styles.chips}>
+              {tailles.map((t) => (
+                <Pressable
+                  key={t}
+                  onPress={() => setParBoite(t)}
+                  style={[styles.chip, parBoite === t && styles.chipSelected]}
+                >
+                  <Text style={[styles.chipLabel, parBoite === t && styles.chipTextSelected]}>
+                    B/{t}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+          )}
+
           <View style={styles.summary}>
             <Text style={styles.summaryTitle}>Fin prévue : {fmtDate(finPrevue)}</Text>
             <Text style={styles.summaryText}>
@@ -252,23 +363,20 @@ const handleSave = () => {
             onChangeText={setInstructions}
             placeholder="Ex. : pendant les repas"
           />
-
-          <Pressable onPress={choisirPhoto} accessibilityRole="button" hitSlop={6}>
-            <Text style={styles.photoLink}>
-              {photoUri
-                ? "✓ Photo d'ordonnance associée (changer)"
-                : "+ Associer une photo d'ordonnance (facultatif)"}
-            </Text>
-          </Pressable>
         </ScrollView>
 
         <View style={styles.footer}>
-  {alerte ? (
-    <AlerteInteraction interaction={alerte} autres={interactions.length - 1} />
-  ) : null}
-  {error ? <Text style={styles.error}>{error}</Text> : null}
-  <Button title="Ajouter au traitement" variant="deep" onPress={handleSave} />
-</View>
+          {alerte ? (
+            <AlerteInteraction interaction={alerte} autres={interactions.length - 1} />
+          ) : null}
+          {error ? <Text style={styles.error}>{error}</Text> : null}
+          <Button
+            title={modeEdition ? 'Enregistrer les modifications' : 'Ajouter au traitement'}
+            variant="deep"
+            onPress={handleSave}
+            disabled={saving}
+          />
+        </View>
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
@@ -295,6 +403,7 @@ function Stepper({
     </View>
   );
 }
+
 const ALERTE_STYLE = {
   jaune: { fond: colors.tintWarning, bord: colors.warning, texte: '#92400E', icone: 'information-circle', titre: 'Interaction à surveiller' },
   orange: { fond: '#FFEDD5', bord: '#FB923C', texte: '#9A3412', icone: 'warning', titre: 'Interaction importante' },
@@ -322,6 +431,7 @@ function AlerteInteraction({ interaction, autres }: { interaction: Interaction; 
     </View>
   );
 }
+
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.pageBackground },
   flex: { flex: 1 },
@@ -341,15 +451,15 @@ const styles = StyleSheet.create({
   title: { fontSize: fontSize.lg, fontWeight: '700', color: colors.brandDeep },
   subtitle: { fontSize: fontSize.sm, color: colors.textLabel },
   alerte: {
-  flexDirection: 'row',
-  alignItems: 'flex-start',
-  gap: spacing.sm,
-  padding: spacing.md,
-  borderRadius: radius.md,
-  borderWidth: 1.5,
-},
-alerteTitre: { fontSize: fontSize.sm, fontWeight: '700' },
-alerteTexte: { fontSize: fontSize.xs },
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: spacing.sm,
+    padding: spacing.md,
+    borderRadius: radius.md,
+    borderWidth: 1.5,
+  },
+  alerteTitre: { fontSize: fontSize.sm, fontWeight: '700' },
+  alerteTexte: { fontSize: fontSize.xs },
   medCard: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -383,7 +493,7 @@ alerteTexte: { fontSize: fontSize.xs },
   change: { fontSize: fontSize.sm, fontWeight: '700', color: colors.brandDeep },
 
   row: { flexDirection: 'row', gap: spacing.md },
-label: { fontSize: fontSize.sm, fontWeight: '600', color: colors.brandDeep },
+  label: { fontSize: fontSize.sm, fontWeight: '600', color: colors.brandDeep },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   chip: {
     width: '31%',
@@ -431,8 +541,6 @@ label: { fontSize: fontSize.sm, fontWeight: '600', color: colors.brandDeep },
   },
   summaryTitle: { fontSize: fontSize.sm, fontWeight: '700', color: colors.brandDeep },
   summaryText: { fontSize: fontSize.sm, color: colors.textLabel },
-
-  photoLink: { fontSize: fontSize.sm, fontWeight: '600', color: colors.brandDeep },
 
   footer: { padding: spacing.lg, gap: spacing.sm },
   error: { color: colors.danger, fontSize: fontSize.sm },

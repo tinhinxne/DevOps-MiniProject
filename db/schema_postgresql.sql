@@ -51,6 +51,16 @@ CREATE TABLE utilisateur_role (
     created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (utilisateur_id, role)
 );
+
+
+
+CREATE TABLE IF NOT EXISTS reset_mdp (
+    utilisateur_id UUID PRIMARY KEY REFERENCES utilisateur(id) ON DELETE CASCADE,
+    code_hash      TEXT        NOT NULL,
+    expire_at      TIMESTAMPTZ NOT NULL,
+    tentatives     INT         NOT NULL DEFAULT 0
+);
+
 -- Utilisateur 0..1 — 0..1 Patient : utilisateur_id est NULL pour un patient créé par un aidant
 CREATE TABLE patient (
     id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -89,11 +99,13 @@ CREATE TABLE proche_notifie (
     id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     patient_id UUID NOT NULL REFERENCES patient(id) ON DELETE CASCADE,
     prenom     VARCHAR(100) NOT NULL,
-    contact    VARCHAR(255) NOT NULL,                  -- e-mail ou numéro WhatsApp
+    contact    VARCHAR(255) NOT NULL,
     canal      canal_envoi  NOT NULL,
-    relation   VARCHAR(50)
+    relation   VARCHAR(50),
+    statut     statut_invitation NOT NULL DEFAULT 'EN_ATTENTE',
+    token      UUID NOT NULL DEFAULT gen_random_uuid() UNIQUE,
+    repondu_le TIMESTAMPTZ
 );
-
 -- ---------------------------------------------------------------------
 --  3. Médecins, rendez-vous, notes
 -- ---------------------------------------------------------------------
@@ -133,6 +145,9 @@ CREATE TABLE note (
 CREATE TABLE ordonnance (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     patient_id      UUID NOT NULL REFERENCES patient(id) ON DELETE CASCADE,
+    titre           VARCHAR(100),
+    note            TEXT,
+        medecin_id      UUID REFERENCES medecin(id) ON DELETE SET NULL,
     date_emission   DATE,
     photo_url       TEXT,
     date_expiration DATE,

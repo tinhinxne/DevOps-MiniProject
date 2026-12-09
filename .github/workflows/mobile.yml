@@ -1,6 +1,7 @@
 name: CI mobile
 
 on:
+  workflow_dispatch:
   pull_request:
     branches: [develop, main]
   push:
@@ -25,3 +26,45 @@ jobs:
       - run: npm run lint
       - run: npx tsc --noEmit
       - run: npm test -- --ci
+
+  eas-build:
+    needs: mobile
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Vérifier EXPO_TOKEN
+        id: token
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          if [ -z "$EXPO_TOKEN" ]; then
+            echo "EXPO_TOKEN absent : build EAS ignoré."
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - if: steps.token.outputs.present == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+
+      - if: steps.token.outputs.present == 'true'
+        uses: expo/expo-github-action@v8
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+
+      - if: steps.token.outputs.present == 'true'
+        run: npm ci
+
+      # --no-wait : la CI n'attend pas la file d'attente EAS ; le lien du build apparaît dans les logs
+      - if: steps.token.outputs.present == 'true'
+        run: eas build --platform android --profile preview --non-interactive --no-wait

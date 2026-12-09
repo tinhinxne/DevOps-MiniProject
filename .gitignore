@@ -9,3 +9,6 @@ build/
 *.aab
 *.log
 .DS_Store
+# Photos d ordonnances : donnees de sante, ne jamais versionner
+backend/uploads/
+coverage/
