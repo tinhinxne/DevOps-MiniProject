@@ -3,6 +3,7 @@ name: CD backend
 on:
   push:
     branches: [develop, main]
+    tags: ['v*']
     paths: ['backend/**', '.github/workflows/cd.yml']
   workflow_dispatch:
 
@@ -12,6 +13,9 @@ concurrency:
 
 permissions:
   contents: read
+
+env:
+  DOCKERHUB_IMAGE: tchinane/devops-miniproject
 
 jobs:
   publish:
@@ -23,9 +27,9 @@ jobs:
       - uses: actions/checkout@v4
 
       # GHCR exige un nom d'image en minuscules
-      - name: Nom de l'image
+      - name: Nom de l'image GHCR
         id: vars
-        run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}-backend" >> "$GITHUB_OUTPUT"
+        run: echo "ghcr=ghcr.io/${GITHUB_REPOSITORY,,}-backend" >> "$GITHUB_OUTPUT"
 
       - uses: docker/login-action@v3
         with:
@@ -33,12 +37,20 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
       - id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ${{ steps.vars.outputs.image }}
+          images: |
+            ${{ steps.vars.outputs.ghcr }}
+            ${{ env.DOCKERHUB_IMAGE }}
           tags: |
             type=sha
+            type=ref,event=tag
             type=raw,value=develop,enable=${{ github.ref == 'refs/heads/develop' }}
             type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
 
@@ -51,6 +63,8 @@ jobs:
 
   deploy:
     needs: publish
+    # pas de déploiement pour un simple tag de version
+    if: startsWith(github.ref, 'refs/heads/')
     runs-on: ubuntu-latest
     # develop -> staging, main -> production
     environment: ${{ github.ref == 'refs/heads/main' && 'production' || 'staging' }}
