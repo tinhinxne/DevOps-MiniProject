@@ -95,6 +95,8 @@ CREATE TABLE accompagnement (
 );
 
 -- Proche sans compte, prévenu par message quand seuil_oublis est atteint
+CREATE TYPE statut_invitation AS ENUM ('EN_ATTENTE', 'ACCEPTE', 'REFUSE');
+
 CREATE TABLE proche_notifie (
     id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     patient_id UUID NOT NULL REFERENCES patient(id) ON DELETE CASCADE,
