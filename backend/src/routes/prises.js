@@ -176,6 +176,7 @@ router.get('/', async (req, res) => {
 //  - EN_ATTENTE   : dose récente, pas encore confirmée (délai de grâce).
 //  - Dose sans réponse après le délai de grâce : comptée comme OUBLIE.
 // tauxObservance = PRIS / (PRIS + OUBLIE), en % (null s'il n'y a rien à comparer).
+// Une dose à venir n'est comptée que si quelqu'un a déjà agi dessus (prise, oubli ou report).
 // Les heures de rappel sont des heures locales : le calcul se fait dans le fuseau FUSEAU_RAPPELS.
 router.get('/historique', async (req, res) => {
   const jours = req.query.jours === undefined ? 7 : Number(req.query.jours);
@@ -211,7 +212,7 @@ router.get('/historique', async (req, res) => {
          LEFT JOIN prise p
                 ON p.traitement_id = d.traitement_id AND p.date_prevue = d.date_prevue
         WHERE d.date_prevue >= now() - make_interval(days => $2)
-          AND d.date_prevue < now()
+          AND (d.date_prevue < now() OR p.statut IN ('PRIS', 'OUBLIE', 'REPORTE'))
         GROUP BY 1`,
       [patientId, jours, FUSEAU_RAPPELS, DELAI_GRACE_MIN],
     );
