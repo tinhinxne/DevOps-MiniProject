@@ -13,6 +13,8 @@ const {
 
 
 
+const { exportLimiter } = require('../middleware/rateLimit');
+const { exporterUtilisateur } = require('../lib/export');
 const router = express.Router();
 router.use(requireAuth);
 
@@ -43,7 +45,20 @@ router.get('/', async (req, res) => {
     fail(res, 500, 'ERREUR_SERVEUR', 'Erreur serveur');
   }
 });
-
+// GET /profile/export : télécharge MES données (fichier JSON), pour l'espace actif du token.
+router.get('/export', exportLimiter, async (req, res) => {
+  try {
+    const data = await exporterUtilisateur(pool, req.userId, req.role);
+    if (!data) return fail(res, 401, 'TOKEN_INVALIDE', 'Session expirée');
+    const jour = data.exporte_le.slice(0, 10);
+    res.setHeader('Content-Disposition', `attachment; filename="meditrack-export-${jour}.json"`);
+    res.setHeader('Cache-Control', 'no-store'); // données de santé : pas de cache
+    res.json(data);
+  } catch (err) {
+    console.error('export profile error:', err.message);
+    fail(res, 500, 'ERREUR_SERVEUR', 'Erreur serveur');
+  }
+});
 // PUT /profile
 router.put('/', async (req, res) => {
   const { nom_util, prenom, nom, email, telephone, date_naissance } = req.body || {};

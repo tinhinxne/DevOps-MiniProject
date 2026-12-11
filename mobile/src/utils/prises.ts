@@ -22,6 +22,7 @@ export type PriseServeur = {
 
 export type HistoriquePrises = {
   jours: number;
+  prevues: number; // doses prévues déjà passées sur la période (prises + oubliées + reportées + en attente)
   pris: number;
   oublie: number;
   reporte: number;
@@ -65,7 +66,8 @@ export async function listerPrises(
   return { prises: data.prises, derniereConfirmation: data.derniereConfirmation ?? null };
 }
 
-// Décompte des prises sur les N derniers jours (1 à 90) + taux d'observance.
+// Bilan des doses prévues sur les N derniers jours (1 à 90) + taux d'observance.
+// Une dose passée sans réponse est comptée comme oubliée par le serveur.
 export async function historiquePrises(patientId: string, jours = 7): Promise<HistoriquePrises> {
   const query = `patientId=${encodeURIComponent(patientId)}&jours=${jours}`;
   return apiFetch(`/prises/historique?${query}`, { headers: await authHeaders() });

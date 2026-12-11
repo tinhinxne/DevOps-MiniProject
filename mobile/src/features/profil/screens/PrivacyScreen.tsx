@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
   Platform,
@@ -15,6 +16,9 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { colors, spacing } from '@/theme';
+import { ApiError } from '@/utils/api';
+import { changerMotDePasse, preparerExportPdf, telechargerMesDonnees } from '@/utils/compte';
+import { messageErreurExport, partagerTexte, partagerUri } from '@/utils/partage';
 import { SubPageHeader } from '../../../components/SubPageHeader';
 
 const BORDER = '#D6E6F5';
@@ -29,8 +33,11 @@ export default function PrivacyScreen() {
   const [confirm, setConfirm] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [sharing, setSharing] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [exporting, setExporting] = useState(false);
 
-  const onUpdatePassword = () => {
+  const onUpdatePassword = async () => {
+    if (saving) return;
     if (!current) return setError('Saisissez votre mot de passe actuel.');
     if (next.length < MIN_LENGTH) {
       return setError(`Le nouveau mot de passe doit contenir au moins ${MIN_LENGTH} caractères.`);
@@ -38,11 +45,58 @@ export default function PrivacyScreen() {
     if (next !== confirm) return setError('La confirmation ne correspond pas au nouveau mot de passe.');
 
     setError(null);
-    // TODO : appeler le service de changement de mot de passe
-    setCurrent('');
-    setNext('');
-    setConfirm('');
-    Alert.alert('Mot de passe mis à jour');
+    setSaving(true);
+    try {
+      await changerMotDePasse(current, next);
+      setCurrent('');
+      setNext('');
+      setConfirm('');
+      Alert.alert('Mot de passe mis à jour');
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : 'Mise à jour impossible. Réessayez.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // Export lisible : PDF (expo-print) puis menu de partage du téléphone
+  const exporterPdf = async () => {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      const { html } = await preparerExportPdf();
+      const Print = await import('expo-print');
+      const { uri } = await Print.printToFileAsync({ html });
+      await partagerUri(uri, 'application/pdf', 'com.adobe.pdf');
+    } catch (e) {
+      Alert.alert('Export impossible', e instanceof ApiError ? e.message : messageErreurExport(e));
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  // Export technique : fichier JSON brut (portabilité des données)
+  const exporterJson = async () => {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      const { nom, contenu } = await telechargerMesDonnees();
+      await partagerTexte(nom, contenu, 'application/json', 'public.json');
+    } catch (e) {
+      Alert.alert('Export impossible', e instanceof ApiError ? e.message : messageErreurExport(e));
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  // Le PDF est proposé en premier ; le JSON reste disponible pour un usage technique
+  const onExportData = () => {
+    if (exporting) return;
+    Alert.alert('Exporter mes données', 'Dans quel format ?', [
+      { text: 'PDF (lisible)', onPress: exporterPdf },
+      { text: 'JSON (technique)', onPress: exporterJson },
+      { text: 'Annuler', style: 'cancel' },
+    ]);
   };
 
   const onDeleteAccount = () => {
@@ -118,10 +172,13 @@ export default function PrivacyScreen() {
           {error ? <Text style={styles.error}>{error}</Text> : null}
 
           <Pressable
-            style={({ pressed }) => [styles.primaryBtn, pressed && { opacity: 0.85 }]}
+            style={({ pressed }) => [styles.primaryBtn, (pressed || saving) && { opacity: 0.6 }]}
             onPress={onUpdatePassword}
+            disabled={saving}
             accessibilityRole="button">
-            <Text style={styles.primaryText}>Mettre à jour le mot de passe</Text>
+            <Text style={styles.primaryText}>
+              {saving ? 'Mise à jour…' : 'Mettre à jour le mot de passe'}
+            </Text>
           </Pressable>
         </View>
 
@@ -146,19 +203,24 @@ export default function PrivacyScreen() {
           </View>
 
           <Pressable
-            style={styles.row}
-            onPress={() => {
-              // TODO : générer et exporter l'historique en PDF
-            }}
+            style={[styles.row, exporting && { opacity: 0.6 }]}
+            onPress={onExportData}
+            disabled={exporting}
             accessibilityRole="button">
             <View style={styles.iconBox}>
               <Ionicons name="download-outline" size={18} color={colors.logoBlue} />
             </View>
             <View style={styles.rowText}>
               <Text style={styles.rowTitle}>Exporter mes données</Text>
-              <Text style={styles.rowSub}>Historique des prises au format PDF</Text>
+              <Text style={styles.rowSub}>
+                Compte, traitements, prises, rendez-vous… (PDF ou JSON)
+              </Text>
             </View>
-            <Ionicons name="chevron-forward" size={18} color="#64748B" />
+            {exporting ? (
+              <ActivityIndicator color="#64748B" />
+            ) : (
+              <Ionicons name="chevron-forward" size={18} color="#64748B" />
+            )}
           </Pressable>
         </View>
 

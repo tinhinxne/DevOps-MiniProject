@@ -41,6 +41,7 @@ app.use('/ordonnances', require('./routes/ordonnances'));
 app.use('/traitements', require('./routes/traitements'));
 app.use('/profile', require('./routes/profile'));
 app.use('/aidants', require('./routes/aidants'));
+app.use('/medical/rapport', require('./routes/rapport')); // avant /medical
 app.use('/medical', require('./routes/medical'));
 app.use('/rendez-vous', require('./routes/rendezVous'));
 app.use('/notes', require('./routes/notes'));

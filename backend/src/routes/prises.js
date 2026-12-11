@@ -10,6 +10,8 @@ const STATUTS = ['EN_ATTENTE', 'PRIS', 'OUBLIE', 'REPORTE'];
 const MS_JOUR = 24 * 3600 * 1000;
 const PERIODE_MAX_JOURS = 31;
 const TOLERANCE_FUTUR_MS = 5 * 60 * 1000; // marge pour une horloge de téléphone un peu en avance
+const FUSEAU_RAPPELS = 'Africa/Algiers'; // fuseau des heures de rappel (heures locales)
+const DELAI_GRACE_MIN = 120; // une dose non confirmée n'est « oubliée » qu'après 2 h
 
 // Date ISO 8601 complète AVEC fuseau (ex. 2026-12-02T08:00:00+01:00 ou ...Z).
 // Une date sans fuseau serait interprétée différemment selon l'appareil
@@ -167,9 +169,15 @@ router.get('/', async (req, res) => {
 });
 
 // GET /prises/historique?patientId=...&jours=7   (1 à 90 jours, 7 par défaut)
-// Décompte des prises ENREGISTRÉES sur la période. tauxObservance = PRIS / (PRIS + OUBLIE), en %
-// (null s'il n'y a ni prise ni oubli). Une prise jamais signalée par le téléphone n'a pas de
-// ligne en base : elle n'est pas comptée.
+// Bilan des doses PRÉVUES sur la période, calculées à partir des traitements et de leurs rappels
+// (un jour de traitement x un rappel = une dose), puis comparées aux prises enregistrées.
+//  - PRIS / OUBLIE : l'état enregistré (téléphone du patient ou de l'aidant).
+//  - REPORTE      : report encore en cours.
+//  - EN_ATTENTE   : dose récente, pas encore confirmée (délai de grâce).
+//  - Dose sans réponse après le délai de grâce : comptée comme OUBLIE.
+// tauxObservance = PRIS / (PRIS + OUBLIE), en % (null s'il n'y a rien à comparer).
+// Une dose à venir n'est comptée que si quelqu'un a déjà agi dessus (prise, oubli ou report).
+// Les heures de rappel sont des heures locales : le calcul se fait dans le fuseau FUSEAU_RAPPELS.
 router.get('/historique', async (req, res) => {
   const jours = req.query.jours === undefined ? 7 : Number(req.query.jours);
   if (!Number.isInteger(jours) || jours < 1 || jours > 90)
@@ -181,24 +189,46 @@ router.get('/historique', async (req, res) => {
     if (!patientId) return refusePatient(res);
 
     const { rows } = await client.query(
-      `SELECT p.statut, count(*)::int AS n
-         FROM prise p JOIN traitement t ON t.id = p.traitement_id
-        WHERE t.patient_id = $1
-          AND p.date_prevue >= now() - make_interval(days => $2)
-          AND p.date_prevue < now()
-        GROUP BY p.statut`,
-      [patientId, jours],
+      `WITH doses AS (
+         SELECT t.id AS traitement_id,
+                ((j::date + r.heure) AT TIME ZONE $3) AS date_prevue
+           FROM traitement t
+           JOIN rappel r ON r.traitement_id = t.id
+          CROSS JOIN LATERAL generate_series(
+                  t.date_debut::timestamp,
+                  (t.date_debut + (COALESCE(t.duree_jours, 1) - 1))::timestamp,
+                  interval '1 day') AS j
+          WHERE t.patient_id = $1
+       )
+       SELECT CASE
+                WHEN p.statut IN ('PRIS', 'OUBLIE') THEN p.statut::text
+                WHEN GREATEST(d.date_prevue, COALESCE(p.reporte_jusqua, d.date_prevue))
+                       > now() - make_interval(mins => $4)
+                  THEN CASE WHEN p.statut = 'REPORTE' THEN 'REPORTE' ELSE 'EN_ATTENTE' END
+                ELSE 'OUBLIE'
+              END AS statut,
+              count(*)::int AS n
+         FROM doses d
+         LEFT JOIN prise p
+                ON p.traitement_id = d.traitement_id AND p.date_prevue = d.date_prevue
+        WHERE d.date_prevue >= now() - make_interval(days => $2)
+          AND (d.date_prevue < now() OR p.statut IN ('PRIS', 'OUBLIE', 'REPORTE'))
+        GROUP BY 1`,
+      [patientId, jours, FUSEAU_RAPPELS, DELAI_GRACE_MIN],
     );
 
     const n = (statut) => rows.find((r) => r.statut === statut)?.n ?? 0;
     const pris = n('PRIS');
     const oublie = n('OUBLIE');
+    const reporte = n('REPORTE');
+    const enAttente = n('EN_ATTENTE');
     res.json({
       jours,
+      prevues: pris + oublie + reporte + enAttente,
       pris,
       oublie,
-      reporte: n('REPORTE'),
-      enAttente: n('EN_ATTENTE'),
+      reporte,
+      enAttente,
       tauxObservance: pris + oublie > 0 ? Math.round((100 * pris) / (pris + oublie)) : null,
     });
   } catch (e) {

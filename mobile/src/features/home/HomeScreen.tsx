@@ -1,12 +1,11 @@
-
 import { Ionicons } from '@expo/vector-icons';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import Svg, { Circle, Polyline } from 'react-native-svg';
+import Svg, { Circle } from 'react-native-svg';
 import { Card, GradientBox } from '../../components';
 import { colors, fontSize, radius, spacing } from '../../theme';
 import { useRouter, useFocusEffect } from 'expo-router';
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import {
   getMode,
   getMyProfile,
@@ -16,13 +15,17 @@ import {
   type RendezVousApi,
   type SelectedPatient,
 } from '../../utils/api';
+import { historiquePrises } from '../../utils/prises';
+import type { HistoriquePrises } from '../../utils/prises';
 import { formatShortDate, formatTime } from '../../utils/datetime';
 import { NotifBell } from '../../components/NotifBell';
 
 import { BadgeEtat, BoutonsPrise } from '../../components/DoseActions';
+import { DoseSheet, formatQuand } from '../../components/DoseSheet';
+import type { DoseSheetType } from '../../components/DoseSheet';
 import { useDoses } from '../../utils/useRappels';
 import { planifierRdvRappels } from '../../utils/rappels';
-import type { DoseEtat, StatutSaisi } from '../../utils/rappels';
+import type { Dose, DoseEtat } from '../../utils/rappels';
 
 
 
@@ -32,31 +35,13 @@ import type { DoseEtat, StatutSaisi } from '../../utils/rappels';
 
 
 type Period = 'week' | 'month';
-type Stats = {
-  label: string;
-  correct: number;
-  missed: number;
-  postponed: number;
-  confirmed: number[];
-  total: number[];
+
+// Périodes de la carte « Mon observance » : le serveur calcule le bilan sur ces N derniers jours
+const PERIODES: Record<Period, { label: string; jours: number }> = {
+  week: { label: '7 derniers jours', jours: 7 },
+  month: { label: '30 derniers jours', jours: 30 },
 };
 
-const STATS: Record<Period, Stats> = {
-  week: {
-    label: 'Cette semaine',
-    correct: 23, missed: 2, postponed: 0,
-    confirmed: [55, 60, 58, 72, 80, 92],
-    total: [70, 70, 72, 75, 78, 80],
-  },
-  month: {
-    label: 'Ce mois',
-    correct: 92, missed: 8, postponed: 2,
-    confirmed: [62, 70, 66, 78, 85, 90],
-    total: [75, 76, 78, 80, 82, 85],
-  },
-};
-
-const STREAK_DAYS = 7;
 const MAX_RDV_ACCUEIL = 3;
 
 // ---- Petits composants internes ----
@@ -82,25 +67,6 @@ function Donut({ value }: { value: number }) {
       </Svg>
       <Text style={styles.donutText}>{value}%</Text>
     </View>
-  );
-}
-
-function Sparkline({ data, color, dashed }: { data: number[]; color: string; dashed?: boolean }) {
-  const w = 150;
-  const h = 56;
-  const points = data
-    .map((v, i) => `${(i / (data.length - 1)) * w},${h - (v / 100) * h}`)
-    .join(' ');
-  return (
-    <Polyline
-      points={points}
-      fill="none"
-      stroke={color}
-      strokeWidth={2}
-      strokeDasharray={dashed ? '4 4' : undefined}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
   );
 }
 
@@ -135,12 +101,14 @@ function MedItem({
   dose,
   index,
   isNext,
-  onAction,
+  onPris,
+  onReporter,
 }: {
   dose: DoseEtat;
   index: number;
   isNext: boolean;
-  onAction: (s: StatutSaisi) => void;
+  onPris: () => void;
+  onReporter: () => void;
 }) {
   const p = PALETTE[index % PALETTE.length];
   const actionnable = dose.etat === 'EN_ATTENTE' || (dose.etat === 'A_VENIR' && isNext);
@@ -159,12 +127,29 @@ function MedItem({
             {[dose.dosage, `${dose.quantite} cp`].filter(Boolean).join(' · ')}
           </Text>
         </View>
-        <Text style={styles.medTime}>{dose.heure}</Text>
+        {dose.etat === 'PRIS' && dose.confirmeLe ? (
+          // heure réelle de la confirmation ; l'heure prévue reste visible en petit si elle diffère
+          <View style={styles.medTimeCol}>
+            <Text style={[styles.medTime, { color: colors.success }]}>{formatTime(dose.confirmeLe)}</Text>
+            {formatTime(dose.confirmeLe) !== dose.heure && (
+              <Text style={styles.medTimePlanned}>{`prévue ${dose.heure}`}</Text>
+            )}
+          </View>
+        ) : (
+          <Text style={styles.medTime}>{dose.heure}</Text>
+        )}
       </View>
 
       {actionnable && (
         <>
-          <BoutonsPrise onAction={onAction} />
+          <BoutonsPrise onPris={onPris} onReporter={onReporter} />
+          {dose.etat === 'EN_ATTENTE' && dose.oubliA && (
+            <View style={styles.reminder}>
+              <Text style={styles.reminderText}>
+                {`Sans réponse, elle sera marquée « oubliée » à ${formatTime(dose.oubliA)}.`}
+              </Text>
+            </View>
+          )}
           {dose.etat === 'A_VENIR' && (
             <View style={styles.reminder}>
               <Text style={styles.reminderText}>Rappel prévu à {dose.heure}</Text>
@@ -197,6 +182,22 @@ const dateJour = new Date().toLocaleDateString('fr-FR', {
 });
 
   const [rdvs, setRdvs] = useState<RendezVousApi[]>([]);
+
+  // Feuille « Pris / Reporter » et message de confirmation
+  const [sheet, setSheet] = useState<{ dose: DoseEtat; type: DoseSheetType } | null>(null);
+  const [sheetOuverte, setSheetOuverte] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!toast) return;
+    const id = setTimeout(() => setToast(null), 3000);
+    return () => clearTimeout(id);
+  }, [toast]);
+
+  const ouvrirSheet = (dose: DoseEtat, type: DoseSheetType) => {
+    setSheet({ dose, type });
+    setSheetOuverte(true);
+  };
 
 
   // À chaque retour sur l'écran : patient suivi, prénom, prochains rdv
@@ -243,8 +244,47 @@ const dateJour = new Date().toLocaleDateString('fr-FR', {
 
   const [period, setPeriod] = useState<Period>('week');
   const [pickerOpen, setPickerOpen] = useState(false);
-  const s = STATS[period];
-  const rate = Math.round((s.correct / (s.correct + s.missed + s.postponed)) * 100);
+  const [histo, setHisto] = useState<HistoriquePrises | null>(null);
+
+  // Bilan réel des prises (patient suivi) : se recharge au retour sur l'écran, au changement de période
+  // et après chaque action sur une prise
+  const chargerBilan = useCallback(async () => {
+    if (!suivi) {
+      setHisto(null);
+      return;
+    }
+    try {
+      setHisto(await historiquePrises(suivi.id, PERIODES[period].jours));
+    } catch {
+      setHisto(null);
+    }
+  }, [suivi, period]);
+
+  useFocusEffect(
+    useCallback(() => {
+      chargerBilan();
+    }, [chargerBilan])
+  );
+
+  const validerPris = async (dose: Dose) => {
+    await agir(dose, 'PRIS');
+    setSheetOuverte(false);
+    setToast(`✓ ${dose.nom} : prise enregistrée`);
+    chargerBilan();
+  };
+
+  const validerReport = async (dose: Dose, jusqua: Date) => {
+    await agir(dose, 'REPORTE', jusqua);
+    setSheetOuverte(false);
+    setToast(`⏰ ${dose.nom} : rappel reporté ${formatQuand(jusqua)}`);
+    chargerBilan();
+  };
+
+  const rate = histo?.tauxObservance ?? 0;
+  const nbPris = histo?.pris ?? 0;
+  const nbOublie = histo?.oublie ?? 0;
+  const nbReporte = histo?.reporte ?? 0;
+  const nbPrevues = histo?.prevues ?? 0;
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
@@ -311,20 +351,20 @@ const dateJour = new Date().toLocaleDateString('fr-FR', {
               <Text style={styles.cardTitle}>Mon observance</Text>
             </View>
             <Pressable hitSlop={8} onPress={() => setPickerOpen((o) => !o)}>
-              <Text style={styles.period}>{s.label} {pickerOpen ? '▴' : '▾'}</Text>
+              <Text style={styles.period}>{PERIODES[period].label} {pickerOpen ? '▴' : '▾'}</Text>
             </Pressable>
           </View>
 
           {pickerOpen && (
             <View style={styles.periodRow}>
-              {(Object.keys(STATS) as Period[]).map((p) => (
+              {(Object.keys(PERIODES) as Period[]).map((p) => (
                 <Pressable
                   key={p}
                   onPress={() => { setPeriod(p); setPickerOpen(false); }}
                   style={[styles.periodChip, p === period && styles.periodChipActive]}
                 >
                   <Text style={[styles.periodChipText, p === period && styles.periodChipTextActive]}>
-                    {STATS[p].label}
+                    {PERIODES[p].label}
                   </Text>
                 </Pressable>
               ))}
@@ -334,31 +374,24 @@ const dateJour = new Date().toLocaleDateString('fr-FR', {
           <View style={styles.obsBody}>
             <View style={styles.donutCol}>
               <Donut value={rate} />
-              <View style={styles.streak}>
-                <Ionicons name="flame" size={12} color={colors.warning} />
-                <Text style={styles.streakText}>Série : {STREAK_DAYS} jours sans oubli</Text>
-              </View>
             </View>
             <View style={styles.flex}>
-              <View style={styles.legend}>
-                <View style={[styles.legendDot, { backgroundColor: colors.success }]} />
-                <Text style={styles.legendText}>Prises confirmées</Text>
-                <View style={[styles.legendDot, { backgroundColor: colors.border }]} />
-                <Text style={styles.legendText}>Total</Text>
-              </View>
-              <Svg width={150} height={56}>
-                <Sparkline data={s.total} color={colors.border} dashed />
-                <Sparkline data={s.confirmed} color={colors.success} />
-              </Svg>
+              <Text style={styles.legendText}>
+                {histo === null
+                  ? 'Bilan indisponible pour le moment'
+                  : nbPrevues === 0
+                    ? 'Aucune prise prévue sur cette période'
+                    : `${nbPrevues} prise${nbPrevues > 1 ? 's' : ''} prévue${nbPrevues > 1 ? 's' : ''}`}
+              </Text>
               <View style={styles.counters}>
                 <Text style={[styles.counter, { color: colors.success }]}>
-                  {s.correct} correcte{s.correct > 1 ? 's' : ''}
+                  {nbPris} prise{nbPris > 1 ? 's' : ''}
                 </Text>
                 <Text style={[styles.counter, { color: colors.danger }]}>
-                  {s.missed} oubli{s.missed > 1 ? 's' : ''}
+                  {nbOublie} oubli{nbOublie > 1 ? 's' : ''}
                 </Text>
                 <Text style={[styles.counter, { color: colors.textSoft }]}>
-                  {s.postponed} reportée{s.postponed > 1 ? 's' : ''}
+                  {nbReporte} reportée{nbReporte > 1 ? 's' : ''}
                 </Text>
               </View>
             </View>
@@ -410,10 +443,32 @@ const dateJour = new Date().toLocaleDateString('fr-FR', {
         <View style={styles.medList}>
   {doses.length === 0 && <Text style={styles.medDose}>Aucune prise prévue aujourd&apos;hui.</Text>}
   {doses.map((d, i) => (
-    <MedItem key={d.key} dose={d} index={i} isNext={i === idxNext} onAction={(s) => agir(d, s)} />
+    <MedItem
+      key={d.key}
+      dose={d}
+      index={i}
+      isNext={i === idxNext}
+      onPris={() => ouvrirSheet(d, 'PRIS')}
+      onReporter={() => ouvrirSheet(d, 'REPORTE')}
+    />
   ))}
 </View>
       </ScrollView>
+
+      {toast && (
+        <View style={styles.toast} pointerEvents="none">
+          <Text style={styles.toastText}>{toast}</Text>
+        </View>
+      )}
+
+      <DoseSheet
+        visible={sheetOuverte}
+        type={sheet?.type ?? 'PRIS'}
+        dose={sheet?.dose ?? null}
+        onClose={() => setSheetOuverte(false)}
+        onConfirmPris={validerPris}
+        onConfirmReport={validerReport}
+      />
     </SafeAreaView>
   );
 }
@@ -495,6 +550,8 @@ const styles = StyleSheet.create({
   medNameRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   medName: { fontSize: fontSize.md, fontWeight: '700', color: colors.text },
   medDose: { fontSize: 12, color: colors.textSoft, marginTop: 2 },
+  medTimeCol: { alignItems: 'flex-end' },
+  medTimePlanned: { fontSize: 10, color: colors.textMuted, marginTop: 1 },
   medTime: { fontSize: fontSize.md, fontWeight: '800', color: colors.text },
   badge: { backgroundColor: colors.tintGreen, borderRadius: radius.pill, paddingHorizontal: 8, paddingVertical: 2 },
   badgeText: { fontSize: 10, fontWeight: '700', color: colors.success },
@@ -507,6 +564,11 @@ const styles = StyleSheet.create({
   actionOk: { backgroundColor: colors.tintGreen },
   actionNeutral: { backgroundColor: colors.tintBlue },
   actionText: { fontSize: 12, fontWeight: '600' },
+  toast: {
+    position: 'absolute', left: spacing.lg, right: spacing.lg, bottom: spacing.lg,
+    backgroundColor: colors.text, borderRadius: radius.md, paddingVertical: spacing.sm + 2, paddingHorizontal: spacing.md,
+  },
+  toastText: { color: colors.white, fontSize: 13, fontWeight: '600', textAlign: 'center' },
   reminder: { backgroundColor: colors.tintBlue, borderRadius: radius.sm, padding: spacing.sm },
   reminderText: { fontSize: 11, color: colors.brand, fontWeight: '500' },
 });
