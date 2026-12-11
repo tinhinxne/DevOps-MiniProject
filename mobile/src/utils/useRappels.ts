@@ -2,11 +2,13 @@ import { useCallback, useMemo, useState } from 'react';
 import { useFocusEffect } from 'expo-router';
 
 import { ApiError, listerTraitements } from './api';
+import { enregistrerPrise } from './prises';
 import type { TraitementApi } from './api';
 import {
   definirStatut,
   dosesDuJour,
   etatDose,
+  lireReglages,
   lireStatuts,
   planifierRappels,
   viderRappels,
@@ -61,15 +63,47 @@ export function useDoses() {
   const doses = useMemo(() => recentes.filter((d) => d.jour === aujourdhui), [recentes, aujourdhui]);
   const nbEnAttente = recentes.filter((d) => d.etat === 'EN_ATTENTE').length;
 
-  const agir = useCallback(
+  // Téléphone seulement : note le statut en local et annule les relances de cette prise
+  const agirLocal = useCallback(
     async (dose: Dose, statut: StatutSaisi) => {
       await definirStatut(dose, statut);
       setStatuts(await lireStatuts());
       setNow(new Date());
-      await planifierRappels(traitements); // annule les relances de cette prise
+      await planifierRappels(traitements);
     },
     [traitements],
   );
 
-  return { traitements, doses, recentes, nbEnAttente, agir };
+  // Téléphone + serveur : l'aidant et le bilan d'observance voient aussi la prise.
+  // Si le serveur est injoignable, le statut reste noté sur le téléphone.
+  const agir = useCallback(
+    async (dose: Dose, statut: StatutSaisi) => {
+      try {
+        await agirLocal(dose, statut);
+      } catch {
+        // pas de stockage local (ex. navigateur) : on continue avec le serveur
+      }
+      try {
+        let delai = 10;
+        try {
+          delai = (await lireReglages()).delai;
+        } catch {
+          // réglages locaux indisponibles : délai par défaut
+        }
+        await enregistrerPrise({
+          traitementId: dose.traitementId,
+          datePrevue: dose.date.toISOString(),
+          statut,
+          ...(statut === 'REPORTE'
+            ? { reporteJusqua: new Date(Date.now() + delai * 60000).toISOString() }
+            : {}),
+        });
+      } catch (e) {
+        console.log('Synchronisation de la prise impossible', e);
+      }
+    },
+    [agirLocal],
+  );
+
+  return { traitements, doses, recentes, nbEnAttente, agir, agirLocal };
 }
