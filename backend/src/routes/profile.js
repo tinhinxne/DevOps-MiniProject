@@ -1,15 +1,24 @@
 const express = require('express');
 const pool = require('../db');
 const requireAuth = require('../middleware/auth');
+const {
+  validerNom,
+  validerEmail,
+  validerPseudo,
+  validerTelephone,
+  normaliserTelephone,
+  validerDateNaissance,
+} = require('../lib/validation');
+
+
+
+
 const { exportLimiter } = require('../middleware/rateLimit');
 const { exporterUtilisateur } = require('../lib/export');
 const router = express.Router();
 router.use(requireAuth);
 
 const fail = (res, status, code, error) => res.status(status).json({ code, error });
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-
 async function readProfile(db, userId) {
   const { rows } = await db.query(
     `SELECT u.id, u.nom_util, u.prenom, u.email,
@@ -53,15 +62,18 @@ router.get('/export', exportLimiter, async (req, res) => {
 // PUT /profile
 router.put('/', async (req, res) => {
   const { nom_util, prenom, nom, email, telephone, date_naissance } = req.body || {};
+    const verifications = [
+    ['PRENOM_INVALIDE', validerNom(prenom, 'Prénom')],
+    ['NOM_INVALIDE', nom ? validerNom(nom, 'Nom') : null],
+    ['EMAIL_INVALIDE', validerEmail(email)],
+    ['NOM_UTIL_INVALIDE', nom_util ? validerPseudo(nom_util) : null],
+    ['TELEPHONE_INVALIDE', validerTelephone(telephone)],
+    ['DATE_INVALIDE', validerDateNaissance(date_naissance)],
+  ];
+  const erreur = verifications.find(([, message]) => message);
+  if (erreur) return fail(res, 400, erreur[0], erreur[1]);
 
-  if (!prenom || !prenom.trim()) return fail(res, 400, 'CHAMPS_MANQUANTS', 'Prénom requis');
-  if (!email || !EMAIL_RE.test(email.trim())) return fail(res, 400, 'EMAIL_INVALIDE', 'Email invalide');
-  if (nom_util && (nom_util.trim().length < 3 || nom_util.trim().length > 50)) {
-    return fail(res, 400, 'NOM_UTIL_INVALIDE', "Nom d'utilisateur : 3 à 50 caractères");
-  }
-  if (date_naissance && !DATE_RE.test(date_naissance)) {
-    return fail(res, 400, 'DATE_INVALIDE', 'Date de naissance invalide');
-  }
+
 
   const prenomClean = prenom.trim();
   const client = await pool.connect();
@@ -77,7 +89,7 @@ router.put('/', async (req, res) => {
       `UPDATE patient
           SET nom = $2, prenom = $3, telephone = $4, date_naissance = $5
         WHERE utilisateur_id = $1`,
-      [req.userId, (nom || '').trim() || prenomClean, prenomClean, telephone?.trim() || null, date_naissance || null]
+      [req.userId, (nom || '').trim() || prenomClean, prenomClean, normaliserTelephone(telephone), date_naissance || null] //telephone?.trim() || null, date_naissance || null]
     );
     await client.query('COMMIT');
     res.json({ profile: await readProfile(pool, req.userId) });

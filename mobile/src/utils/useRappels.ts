@@ -1,6 +1,5 @@
 import { useCallback, useMemo, useState } from 'react';
 import { useFocusEffect } from 'expo-router';
-
 import { ApiError, listerTraitements } from './api';
 import { enregistrerPrise } from './prises';
 import type { TraitementApi } from './api';
@@ -72,6 +71,10 @@ export function useDoses() {
       setNow(new Date());
       await planifierRappels(traitements);
     },
+
+
+
+
     [traitements],
   );
 

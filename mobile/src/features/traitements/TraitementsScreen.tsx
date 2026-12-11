@@ -12,7 +12,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
-import { Href, useFocusEffect, useRouter } from 'expo-router';
+import { Href, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as SecureStore from 'expo-secure-store';
 import { planifierRappels , REGLAGES_DEFAUT, lireReglages, replanifier, sauverReglages } from '../../utils/rappels';
@@ -358,6 +358,27 @@ planifierRappels(trait);   // <- ajoute
     }
   };
 
+
+
+  // Arrivée depuis le « + » de la barre du bas (Une ordonnance) : on lance la caméra directement
+  const { scan } = useLocalSearchParams<{ scan?: string }>();
+  useFocusEffect(
+    useCallback(() => {
+      if (!scan) return;
+      router.setParams({ scan: undefined }); // pour ne pas relancer la caméra à chaque retour
+      setOnglet('ordonnances');
+      setDetailId(null);
+      photographier();
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [scan]),
+  );
+
+
+
+
+
+
+
   const changerOnglet = (v: Onglet) => {
     setOnglet(v);
     setDetailId(null);
@@ -395,7 +416,7 @@ planifierRappels(trait);   // <- ajoute
               placeholderTextColor={colors.textLabel}
               style={[styles.input, { height: 80, textAlignVertical: 'top' }]}
             />
-                        <Text style={styles.medPoso}>Médecin</Text>
+             <Text style={styles.medPoso}>Médecin</Text>
             {!nouveauMed ? (
               <View style={styles.chips}>
                 {medecins.map((m) => (
@@ -514,7 +535,7 @@ planifierRappels(trait);   // <- ajoute
                               Valable jusqu&apos;au : {o.expireLe}
                             </Text>
                           </View>
-                                                <ExpirationBadge expireLe={o.expireLe} />
+                          <ExpirationBadge expireLe={o.expireLe} />
                         </>
                       )}
                       <Pressable

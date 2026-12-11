@@ -27,6 +27,12 @@ import {
   type Medecin,
 } from '@/utils/api';
 import { SubPageHeader } from '../../../components/SubPageHeader';
+import {
+  filtrerTexte,
+  filtrerTexteMedical,
+  validerTexte,
+  validerTexteMedical,
+} from '@/utils/validation';
 
 const BORDER = '#D6E6F5';
 const FIELD_BG = '#F4F8FD';
@@ -187,7 +193,16 @@ export default function MedicalProfileScreen() {
     setSelected((prev) => (prev.includes(c) ? prev.filter((x) => x !== c) : [...prev, c]));
 
   const addDoctor = async () => {
-    if (!docName.trim() || docBusy) return;
+     if (docBusy) return;
+    const erreur =
+      validerTexte(docName, 'Nom du médecin', true) || validerTexte(docSpec, 'Spécialité');
+    if (erreur) {
+      notify('Champ invalide', erreur);
+      return;
+    }
+
+
+
     setDocBusy(true);
     try {
       const d = await addMedecin(docName.trim(), docSpec.trim(), personId);
@@ -222,6 +237,13 @@ export default function MedicalProfileScreen() {
         return;
       }
     }
+     const erreurTexte =validerTexteMedical(other, 'Autres maladies') || validerTexteMedical(allergies, 'Allergies');
+    if (erreurTexte) {
+      notify('Champ invalide', erreurTexte);
+      return;
+    }
+
+
 
     const habitudes = {} as HabitudesRepas;
     (Object.keys(HABIT_COLUMN) as HabitKey[]).forEach((k) => {
@@ -317,7 +339,8 @@ export default function MedicalProfileScreen() {
                 <TextInput
                   style={[styles.input, styles.otherInput]}
                   value={other}
-                  onChangeText={setOther}
+                  onChangeText={(t) => setOther(filtrerTexteMedical(t))}
+
                   placeholder="Ex : Myopie"
                   placeholderTextColor="#94A3B8"
                 />
@@ -331,7 +354,8 @@ export default function MedicalProfileScreen() {
               <TextInput
                 style={[styles.input, { marginTop: 8 }]}
                 value={allergies}
-                onChangeText={setAllergies}
+                onChangeText={(t) => setAllergies(filtrerTexteMedical(t))}
+
                 placeholder="Ex. pénicilline"
                 placeholderTextColor="#94A3B8"
               />
@@ -367,14 +391,14 @@ export default function MedicalProfileScreen() {
                   <TextInput
                     style={styles.input}
                     value={docName}
-                    onChangeText={setDocName}
+                   onChangeText={(t) => setDocName(filtrerTexte(t))}
                     placeholder="Nom du médecin"
                     placeholderTextColor="#94A3B8"
                   />
                   <TextInput
                     style={styles.input}
                     value={docSpec}
-                    onChangeText={setDocSpec}
+                  onChangeText={(t) => setDocSpec(filtrerTexte(t))}
                     placeholder="Spécialité (ex. Cardiologue)"
                     placeholderTextColor="#94A3B8"
                   />

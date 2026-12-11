@@ -59,6 +59,11 @@ const [progress] = useState(() => new Animated.Value(0));
   if (choice) onSelect?.(choice);
   if (choice === 'medicament') router.push('/ajout-med');
   if (choice === 'rendez-vous') router.push('/ajout-rdv');
+  // Ordonnance : on ouvre l'onglet Traitements, qui lance tout de suite la caméra
+  if (choice === 'ordonnance') {
+    router.push({ pathname: '/ordonnances', params: { scan: String(Date.now()) } } as never);
+  }
+
   
 });
   };
