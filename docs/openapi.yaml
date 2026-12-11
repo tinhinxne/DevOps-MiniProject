@@ -1,0 +1,824 @@
+openapi: 3.0.3
+info:
+  title: MediTrack API
+  version: 1.0.0
+  description: |
+    API du backend MediTrack (suivi des médicaments).
+
+    Version minimale : l'authentification (`/auth`) et l'espace aidant (`/patients`) sont
+    détaillés ; les autres groupes de routes sont listés avec leurs méthodes et chemins, sans
+    schéma de corps ni de réponse. Les routes marquées d'un cadenas exigent un token valide
+    (`401` sinon).
+
+    Toutes les erreurs ont la forme `{ "code": "...", "error": "message" }`.
+servers:
+  - url: http://localhost:3000
+    description: Docker Compose / développement
+tags:
+  - name: Auth
+  - name: Patients suivis
+    description: Réservé à l'espace AIDANT
+  - name: Aidants
+  - name: Médical
+  - name: Notes
+  - name: Ordonnances
+  - name: Prises
+  - name: Profil
+  - name: Rendez-vous
+  - name: Traitements
+  - name: Supervision
+
+paths:
+  /auth/register:
+    post:
+      tags: [Auth]
+      summary: Inscription (ou ajout d'un espace avec le mot de passe du compte)
+      description: Limité à 20 requêtes par heure et par IP.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password, role]
+              properties:
+                nom_util: { type: string, maxLength: 50 }
+                prenom: { type: string }
+                nom: { type: string }
+                email: { type: string, format: email }
+                password: { type: string, minLength: 8 }
+                role: { $ref: '#/components/schemas/Role' }
+                patients:
+                  type: array
+                  description: Obligatoire pour le rôle AIDANT
+                  items: { $ref: '#/components/schemas/PatientSuiviInput' }
+      responses:
+        '201': { $ref: '#/components/responses/Session' }
+        '400':
+          description: Champ manquant ou invalide (CHAMPS_MANQUANTS, ROLE_INVALIDE, EMAIL_INVALIDE, MDP_COURT, NOM_UTIL_LONG, PATIENTS_INVALIDES)
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401':
+          description: Le compte existe avec un autre mot de passe (IDENTIFIANTS_INVALIDES)
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '409':
+          description: Espace déjà existant (ROLE_DEJA_EXISTANT) ou identifiant déjà pris (IDENTIFIANT_PRIS)
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Connexion à un espace (PATIENT ou AIDANT)
+      description: Limité à 10 requêtes par 15 minutes et par IP.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [identifiant, password, role]
+              properties:
+                identifiant: { type: string, description: E-mail ou nom d'utilisateur }
+                password: { type: string }
+                role: { $ref: '#/components/schemas/Role' }
+      responses:
+        '200': { $ref: '#/components/responses/Session' }
+        '400':
+          description: ROLE_INVALIDE ou CHAMPS_MANQUANTS
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401':
+          description: Identifiants incorrects (IDENTIFIANTS_INVALIDES)
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '403':
+          description: Le compte n'a pas cet espace (ROLE_MANQUANT) ; `roles` liste ses espaces
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Error'
+                  - type: object
+                    properties:
+                      roles:
+                        type: array
+                        items: { $ref: '#/components/schemas/Role' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /auth/add-role:
+    post:
+      tags: [Auth]
+      summary: Ajoute un espace au compte connecté
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              properties:
+                role: { $ref: '#/components/schemas/Role' }
+                patients:
+                  type: array
+                  description: Optionnel pour AIDANT
+                  items: { $ref: '#/components/schemas/PatientSuiviInput' }
+      responses:
+        '201': { $ref: '#/components/responses/Session' }
+        '400':
+          description: ROLE_INVALIDE ou PATIENTS_INVALIDES
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409':
+          description: Espace déjà existant (ROLE_DEJA_EXISTANT)
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /auth/switch-role:
+    post:
+      tags: [Auth]
+      summary: Change d'espace actif sans mot de passe
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              properties:
+                role: { $ref: '#/components/schemas/Role' }
+      responses:
+        '200': { $ref: '#/components/responses/Session' }
+        '400':
+          description: ROLE_INVALIDE
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: Le compte n'a pas cet espace (ROLE_MANQUANT)
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /auth/me:
+    get:
+      tags: [Auth]
+      summary: Utilisateur connecté, ses espaces et son espace actif
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user: { $ref: '#/components/schemas/User' }
+                  roles:
+                    type: array
+                    items: { $ref: '#/components/schemas/Role' }
+                  role: { $ref: '#/components/schemas/Role' }
+                  patient_id: { type: string, nullable: true }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /auth/forgot-password:
+    post:
+      tags: [Auth]
+      summary: Envoie un code de réinitialisation par e-mail
+      description: |
+        Répond toujours `200`, que le compte existe ou non.
+        Limité à 5 requêtes par heure et par IP.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [identifiant]
+              properties:
+                identifiant: { type: string, description: E-mail ou nom d'utilisateur }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '400':
+          description: CHAMPS_MANQUANTS
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /auth/reset-password:
+    post:
+      tags: [Auth]
+      summary: Change le mot de passe avec le code reçu par e-mail
+      description: |
+        Le code est valable 15 minutes, 5 essais au maximum.
+        Limité à 10 requêtes par 15 minutes et par IP.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [identifiant, code, password]
+              properties:
+                identifiant: { type: string }
+                code: { type: string, example: '123456' }
+                password: { type: string, minLength: 8 }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '400':
+          description: CHAMPS_MANQUANTS, MDP_COURT ou CODE_INVALIDE (code faux, expiré ou trop d'essais)
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /patients/suivis:
+    get:
+      tags: [Patients suivis]
+      summary: Liste des patients suivis par l'aidant connecté
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  patients:
+                    type: array
+                    items: { $ref: '#/components/schemas/PatientSuivi' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/ForbiddenRole' }
+        '500': { $ref: '#/components/responses/ServerError' }
+    post:
+      tags: [Patients suivis]
+      summary: Ajoute un ou plusieurs patients suivis
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [patients]
+              properties:
+                patients:
+                  type: array
+                  minItems: 1
+                  items: { $ref: '#/components/schemas/PatientSuiviInput' }
+      responses:
+        '201':
+          description: Patients créés
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  patients:
+                    type: array
+                    items: { $ref: '#/components/schemas/PatientSuivi' }
+        '400':
+          description: PATIENTS_INVALIDES
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/ForbiddenRole' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /patients/suivis/{id}:
+    get:
+      tags: [Patients suivis]
+      summary: Un patient suivi par l'aidant connecté
+      description: Un patient suivi par un autre aidant renvoie `404`.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  patient: { $ref: '#/components/schemas/PatientSuivi' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/ForbiddenRole' }
+        '404':
+          description: PATIENT_INTROUVABLE (inexistant, mal formé ou suivi par un autre aidant)
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /aidants/invitations:
+    post:
+      tags: [Aidants]
+      summary: Invite un proche à être notifié des oublis de prise
+      description: |
+        Exige un token valide. Les contacts refusés ou déjà notifiés pour ce patient sont rejetés.
+        Le détail des réponses de succès n'est pas documenté dans cette version minimale.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [prenom, contact, canal]
+              properties:
+                prenom: { type: string }
+                contact:
+                  type: string
+                  description: Adresse e-mail (canal EMAIL) ou numéro algérien 213[567]XXXXXXXX (canal WHATSAPP)
+                canal:
+                  type: string
+                  enum: [EMAIL, WHATSAPP]
+                lien: { type: string, maxLength: 50 }
+                seuil_oublis:
+                  type: integer
+                  minimum: 1
+                  default: 3
+      responses:
+        '2XX': { description: Invitation créée }
+        '400':
+          description: CONTACT_INVALIDE
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /aidants/invitations/{token}:
+    get:
+      tags: [Aidants]
+      summary: Page d'invitation (HTML) ouverte depuis le lien reçu par le proche
+      description: |
+        Route publique. Le token d'invitation dans l'URL fait office de secret. Répond par une page HTML.
+      security: []
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Page HTML
+          content:
+            text/html:
+              schema: { type: string }
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /aidants/invitations/{token}/reponse:
+    post:
+      tags: [Aidants]
+      summary: Réponse du proche à l'invitation (formulaire HTML)
+      description: |
+        Route publique. Le token d'invitation dans l'URL fait office de secret.
+        Corps envoyé en `application/x-www-form-urlencoded`, réponse en HTML.
+      security: []
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema: { type: object }
+      responses:
+        '200':
+          description: Page HTML
+          content:
+            text/html:
+              schema: { type: string }
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /medical:
+    get:
+      tags: [Médical]
+      summary: Informations médicales
+      description: Corps et réponses non détaillés dans cette version minimale.
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: OK }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/ServerError' }
+    put:
+      tags: [Médical]
+      summary: Met à jour les informations médicales
+      description: Corps et réponses non détaillés dans cette version minimale.
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: OK }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/ServerError' }
+  /medical/medecins:
+    post:
+      tags: [Médical]
+      summary: Ajoute un médecin
+      description: Corps et réponses non détaillés dans cette version minimale.
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: OK }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/ServerError' }
+  /medical/medecins/{id}:
+    delete:
+      tags: [Médical]
+      summary: Supprime un médecin
+      description: Corps et réponses non détaillés dans cette version minimale.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: OK }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/ServerError' }
+  /notes:
+    get:
+      tags: [Notes]
+      summary: Liste des notes
+      description: Corps et réponses non détaillés dans cette version minimale.
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: OK }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/ServerError' }
+    post:
+      tags: [Notes]
+      summary: Crée une note
+      description: Corps et réponses non détaillés dans cette version minimale.
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: OK }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/ServerError' }
+  /notes/{id}:
+    patch:
+      tags: [Notes]
+      summary: Modifie une note
+      description: Corps et réponses non détaillés dans cette version minimale.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: OK }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/ServerError' }
+    delete:
+      tags: [Notes]
+      summary: Supprime une note
+      description: Corps et réponses non détaillés dans cette version minimale.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: OK }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/ServerError' }
+  /ordonnances:
+    post:
+      tags: [Ordonnances]
+      summary: Ajoute une ordonnance (JSON jusqu'à 12 Mo)
+      description: Corps et réponses non détaillés dans cette version minimale.
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: OK }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/ServerError' }
+    get:
+      tags: [Ordonnances]
+      summary: Liste des ordonnances
+      description: Corps et réponses non détaillés dans cette version minimale.
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: OK }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/ServerError' }
+  /ordonnances/{id}/photo:
+    get:
+      tags: [Ordonnances]
+      summary: Photo d'une ordonnance
+      description: Corps et réponses non détaillés dans cette version minimale.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: OK }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/ServerError' }
+  /ordonnances/{id}:
+    get:
+      tags: [Ordonnances]
+      summary: Détail d'une ordonnance
+      description: Corps et réponses non détaillés dans cette version minimale.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: OK }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/ServerError' }
+    delete:
+      tags: [Ordonnances]
+      summary: Supprime une ordonnance
+      description: Corps et réponses non détaillés dans cette version minimale.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: OK }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/ServerError' }
+  /prises:
+    put:
+      tags: [Prises]
+      summary: Enregistre une prise
+      description: Corps et réponses non détaillés dans cette version minimale.
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: OK }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/ServerError' }
+    get:
+      tags: [Prises]
+      summary: Prises
+      description: Corps et réponses non détaillés dans cette version minimale.
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: OK }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/ServerError' }
+  /prises/historique:
+    get:
+      tags: [Prises]
+      summary: Historique des prises
+      description: Corps et réponses non détaillés dans cette version minimale.
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: OK }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/ServerError' }
+  /profile:
+    get:
+      tags: [Profil]
+      summary: Profil
+      description: Corps et réponses non détaillés dans cette version minimale.
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: OK }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/ServerError' }
+    put:
+      tags: [Profil]
+      summary: Met à jour le profil
+      description: Corps et réponses non détaillés dans cette version minimale.
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: OK }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/ServerError' }
+  /rendez-vous:
+    get:
+      tags: [Rendez-vous]
+      summary: Liste des rendez-vous
+      description: Corps et réponses non détaillés dans cette version minimale.
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: OK }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/ServerError' }
+    post:
+      tags: [Rendez-vous]
+      summary: Crée un rendez-vous
+      description: Corps et réponses non détaillés dans cette version minimale.
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: OK }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/ServerError' }
+  /rendez-vous/prochain:
+    get:
+      tags: [Rendez-vous]
+      summary: Prochain rendez-vous
+      description: Corps et réponses non détaillés dans cette version minimale.
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: OK }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/ServerError' }
+  /traitements:
+    post:
+      tags: [Traitements]
+      summary: Crée un traitement
+      description: Corps et réponses non détaillés dans cette version minimale.
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: OK }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/ServerError' }
+    get:
+      tags: [Traitements]
+      summary: Liste des traitements
+      description: Corps et réponses non détaillés dans cette version minimale.
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: OK }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/ServerError' }
+  /traitements/rappels:
+    get:
+      tags: [Traitements]
+      summary: Rappels de prise
+      description: Corps et réponses non détaillés dans cette version minimale.
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: OK }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/ServerError' }
+  /traitements/{id}:
+    delete:
+      tags: [Traitements]
+      summary: Supprime un traitement
+      description: Corps et réponses non détaillés dans cette version minimale.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: OK }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/ServerError' }
+    patch:
+      tags: [Traitements]
+      summary: Modifie un traitement
+      description: Corps et réponses non détaillés dans cette version minimale.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: OK }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /health:
+    get:
+      tags: [Supervision]
+      summary: Sonde de santé (teste la connexion à la base)
+      responses:
+        '200':
+          description: API et base disponibles
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+                  db: { type: string, example: connected }
+        '500':
+          description: Base indisponible
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: error }
+                  db: { type: string, example: down }
+
+  /metrics:
+    get:
+      tags: [Supervision]
+      summary: Métriques Prometheus
+      description: |
+        Protégé par `Authorization: Bearer <METRICS_TOKEN>` quand la variable
+        d'environnement `METRICS_TOKEN` est définie ; public sinon.
+      security: [{ metricsToken: [] }, {}]
+      responses:
+        '200':
+          description: Métriques au format texte Prometheus
+          content:
+            text/plain:
+              schema: { type: string }
+        '401':
+          description: NON_AUTORISE
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT HS256 de 30 jours, obtenu par `/auth/login`, `/auth/register`, `/auth/add-role` ou `/auth/switch-role`.
+    metricsToken:
+      type: http
+      scheme: bearer
+      description: Valeur de la variable d'environnement `METRICS_TOKEN`.
+
+  schemas:
+    Role:
+      type: string
+      enum: [PATIENT, AIDANT]
+    Error:
+      type: object
+      properties:
+        code: { type: string, example: TOKEN_INVALIDE }
+        error: { type: string, example: Session expirée }
+    User:
+      type: object
+      properties:
+        id: { type: integer }
+        nom_util: { type: string }
+        prenom: { type: string }
+        email: { type: string, format: email }
+    PatientSuiviInput:
+      type: object
+      required: [nom, prenom, lien]
+      properties:
+        nom: { type: string, maxLength: 100 }
+        prenom: { type: string, maxLength: 100 }
+        lien:
+          type: string
+          enum: [PARENT, CONJOINT, ENFANT, AMI, AUTRE]
+    PatientSuivi:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        nom: { type: string }
+        prenom: { type: string }
+        lien:
+          type: string
+          enum: [PARENT, CONJOINT, ENFANT, AMI, AUTRE]
+
+  responses:
+    Session:
+      description: Session ouverte
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              token: { type: string, description: JWT }
+              user: { $ref: '#/components/schemas/User' }
+              role: { $ref: '#/components/schemas/Role' }
+              roles:
+                type: array
+                description: Présent à la connexion
+                items: { $ref: '#/components/schemas/Role' }
+              patientId:
+                type: string
+                description: Fiche patient (espace PATIENT)
+              patients:
+                type: array
+                description: Patients suivis (espace AIDANT)
+                items: { $ref: '#/components/schemas/PatientSuivi' }
+    Ok:
+      description: OK
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              ok: { type: boolean, example: true }
+    Unauthorized:
+      description: Token absent, invalide, expiré ou sans rôle (TOKEN_INVALIDE)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    ForbiddenRole:
+      description: Le token n'appartient pas à l'espace requis (ROLE_MANQUANT)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    TooManyRequests:
+      description: Limite de débit dépassée (TROP_DE_TENTATIVES ou TROP_DE_DEMANDES)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    ServerError:
+      description: ERREUR_SERVEUR
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }

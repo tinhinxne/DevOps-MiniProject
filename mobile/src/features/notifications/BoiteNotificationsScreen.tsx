@@ -7,12 +7,19 @@ import { BadgeEtat, BoutonsPrise } from '../../components/DoseActions';
 import { Card } from '@/components/Card';
 import { SubPageHeader } from '@/components/SubPageHeader';
 import { colors, fontSize, spacing } from '@/theme';
-import { getMode, getSelectedPatient, type SelectedPatient } from '@/utils/api';
-import { ymdLocal } from '../../utils/rappels';
+import {
+  getMode,
+  getSelectedPatient,
+  listerRendezVous,
+  type RendezVousApi,
+  type SelectedPatient,
+} from '@/utils/api';
+import { hhmm, planifierRdvRappels, ymdLocal } from '../../utils/rappels';
 import { useDoses } from '../../utils/useRappels';
 
 export function BoiteNotificationsScreen() {
   const { recentes, traitements, agir } = useDoses();
+
   // En espace aidant, on nomme le patient suivi dans les titres
   const [suivi, setSuivi] = useState<SelectedPatient | null>(null);
   useEffect(() => {
@@ -20,7 +27,27 @@ export function BoiteNotificationsScreen() {
       if ((await getMode()) === 'aidant') setSuivi(await getSelectedPatient());
     })();
   }, []);
+
   const aujourdhui = ymdLocal(new Date());
+
+  // Rendez-vous : on les charge et on (re)planifie les notifications système
+  const [rdvs, setRdvs] = useState<RendezVousApi[]>([]);
+  useEffect(() => {
+    listerRendezVous()
+      .then((list) => {
+        setRdvs(list);
+        planifierRdvRappels(list); // annule les anciens "rdv-..." puis replanifie (pas de doublon)
+      })
+      .catch(() => {
+        // serveur injoignable : on garde l'écran tel quel
+      });
+  }, []);
+
+  // rappel de rdv déjà "sonné" et rdv pas encore passé (le plus récent en premier)
+  const maintenant = new Date();
+  const rappelsRdv = rdvs
+    .filter((r) => r.rappelLe && new Date(r.rappelLe) <= maintenant && new Date(r.dateRdv) > maintenant)
+    .sort((a, b) => new Date(b.rappelLe!).getTime() - new Date(a.rappelLe!).getTime());
 
   // une notification = une prise dont l'heure est passée (la plus récente en premier)
   const notifs = recentes
@@ -50,7 +77,21 @@ export function BoiteNotificationsScreen() {
           </Card>
         ))}
 
-        {notifs.length === 0 && stockFaible.length === 0 && (
+        {rappelsRdv.map((r) => (
+          <Card key={`rdv-${r.id}`} style={styles.card}>
+            <View style={styles.row}>
+              <Ionicons name="calendar-outline" size={22} color={colors.brand} />
+              <View style={styles.flex}>
+                <Text style={styles.titre}>Rendez-vous avec {r.medecin}</Text>
+                <Text style={styles.sous}>
+                  {new Date(r.dateRdv).toLocaleDateString('fr-FR')} · {hhmm(new Date(r.dateRdv))}
+                </Text>
+              </View>
+            </View>
+          </Card>
+        ))}
+
+        {notifs.length === 0 && stockFaible.length === 0 && rappelsRdv.length === 0 && (
           <Text style={styles.sous}>Aucune notification pour le moment.</Text>
         )}
 

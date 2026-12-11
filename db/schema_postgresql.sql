@@ -51,6 +51,16 @@ CREATE TABLE utilisateur_role (
     created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (utilisateur_id, role)
 );
+
+
+
+CREATE TABLE IF NOT EXISTS reset_mdp (
+    utilisateur_id UUID PRIMARY KEY REFERENCES utilisateur(id) ON DELETE CASCADE,
+    code_hash      TEXT        NOT NULL,
+    expire_at      TIMESTAMPTZ NOT NULL,
+    tentatives     INT         NOT NULL DEFAULT 0
+);
+
 -- Utilisateur 0..1 — 0..1 Patient : utilisateur_id est NULL pour un patient créé par un aidant
 CREATE TABLE patient (
     id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -85,6 +95,8 @@ CREATE TABLE accompagnement (
 );
 
 -- Proche sans compte, prévenu par message quand seuil_oublis est atteint
+CREATE TYPE statut_invitation AS ENUM ('EN_ATTENTE', 'ACCEPTE', 'REFUSE');
+
 CREATE TABLE proche_notifie (
     id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     patient_id UUID NOT NULL REFERENCES patient(id) ON DELETE CASCADE,

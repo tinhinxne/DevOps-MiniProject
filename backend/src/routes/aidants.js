@@ -1,7 +1,8 @@
 const express = require('express');
-const jwt = require('jsonwebtoken');
 const nodemailer = require('nodemailer');
 const pool = require('../db');
+const requireAuth = require('../middleware/auth');
+const { invitationLimiter } = require('../middleware/rateLimit');
 
 const router = express.Router();
 router.use(express.urlencoded({ extended: false }));
@@ -42,15 +43,8 @@ const page = (body) => `<!doctype html>
 
 // POST /aidants/invitations  (Authorization: Bearer <token>)
 // { prenom, contact, canal: 'EMAIL' | 'WHATSAPP', lien, seuil_oublis }
-router.post('/invitations', async (req, res) => {
-  // --- Authentification ---
-  let userId;
-  try {
-    const token = (req.headers.authorization || '').replace(/^Bearer /, '');
-    userId = jwt.verify(token, process.env.JWT_SECRET).sub;
-  } catch {
-    return fail(res, 401, 'TOKEN_INVALIDE', 'Session expirée');
-  }
+router.post('/invitations', invitationLimiter, requireAuth, async (req, res) => {
+  const userId = req.userId;
 
   // --- Validation ---
   const { prenom, contact, canal, lien, seuil_oublis } = req.body || {};
@@ -152,7 +146,7 @@ router.post('/invitations', async (req, res) => {
             `</p></div>`,
         });
       } catch (mailErr) {
-        console.error('invitation mail error:', mailErr.message);
+        req.log.error({ err: mailErr }, 'invitation mail error');
         await client.query('ROLLBACK');
         return fail(res, 502, 'ENVOI_ECHOUE', "Impossible d'envoyer l'e-mail");
       }
@@ -162,7 +156,7 @@ router.post('/invitations', async (req, res) => {
     return res.status(201).json({ invitation: { canal } });
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
-    console.error('invitation error:', err.message);
+    req.log.error({ err }, 'invitation error');
     return fail(res, 500, 'ERREUR_SERVEUR', 'Erreur serveur');
   } finally {
     client.release();
@@ -210,7 +204,7 @@ router.get('/invitations/:token', async (req, res) => {
       )
     );
   } catch (err) {
-    console.error('invitation page error:', err.message);
+    req.log.error({ err }, 'invitation page error');
     return res.status(500).send(page('<p>Erreur serveur, réessayez plus tard.</p>'));
   }
 });
@@ -241,7 +235,7 @@ router.post('/invitations/:token/reponse', async (req, res) => {
       )
     );
   } catch (err) {
-    console.error('invitation reponse error:', err.message);
+    req.log.error({ err }, 'invitation reponse error');
     return res.status(500).send(page('<p>Erreur serveur, réessayez plus tard.</p>'));
   }
 });

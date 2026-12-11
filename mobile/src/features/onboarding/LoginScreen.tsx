@@ -142,10 +142,10 @@ export function LoginScreen() {
           <Text style={styles.rememberText}>Mémoriser mon identifiant</Text>
         </Pressable>
 
-        <Pressable
-          onPress={() => {
-            // TODO: page « mot de passe oublié »
-          }}>
+
+
+          <Pressable onPress={() => router.push('/forgot-password' as never)}>
+            
           <Text style={styles.forgotText}>Mot de passe oublié ?</Text>
         </Pressable>
       </View>

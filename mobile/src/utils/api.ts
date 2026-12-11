@@ -565,3 +565,19 @@ export async function supprimerNote(id: string): Promise<void> {
   });
 }
 
+
+// --- Mot de passe oublié ---
+export async function forgotPassword(identifiant: string) {
+  return apiFetch('/auth/forgot-password', {
+    method: 'POST',
+    body: JSON.stringify({ identifiant }),
+  });
+}
+
+export async function resetPassword(identifiant: string, code: string, password: string) {
+  return apiFetch('/auth/reset-password', {
+    method: 'POST',
+    body: JSON.stringify({ identifiant, code, password }),
+  });
+}
+

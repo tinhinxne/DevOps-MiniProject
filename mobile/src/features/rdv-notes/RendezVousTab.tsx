@@ -10,6 +10,7 @@ import {
   type RendezVousApi,
 } from '../../utils/api';
 import { formatShortDate, formatTime } from '../../utils/datetime';
+import { replanifierRdv } from '../../utils/rappels';
 import type { RendezVous } from './mock';
 
 type Props = { onSaved?: () => void };
@@ -187,6 +188,7 @@ export function RendezVousTab(_props: Props) {
             }
           : {}),
       });
+      replanifierRdv(); // programme tout de suite la notification du téléphone
 
       // Chaque ligne du champ « Questions » devient une question rattachée à ce rdv
       const lignes = questions
