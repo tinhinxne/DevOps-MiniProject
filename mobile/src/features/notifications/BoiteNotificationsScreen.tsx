@@ -4,6 +4,8 @@ import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { BadgeEtat, BoutonsPrise } from '../../components/DoseActions';
+import { DoseSheet } from '../../components/DoseSheet';
+import type { DoseSheetType } from '../../components/DoseSheet';
 import { Card } from '@/components/Card';
 import { SubPageHeader } from '@/components/SubPageHeader';
 import { colors, fontSize, spacing } from '@/theme';
@@ -15,10 +17,27 @@ import {
   type SelectedPatient,
 } from '@/utils/api';
 import { hhmm, planifierRdvRappels, ymdLocal } from '../../utils/rappels';
+import type { Dose, DoseEtat } from '../../utils/rappels';
 import { useDoses } from '../../utils/useRappels';
 
 export function BoiteNotificationsScreen() {
   const { recentes, traitements, agir } = useDoses();
+
+  // Feuille « Pris / Reporter » (même mécanisme que l'accueil)
+  const [sheet, setSheet] = useState<{ dose: DoseEtat; type: DoseSheetType } | null>(null);
+  const [sheetOuverte, setSheetOuverte] = useState(false);
+  const ouvrirSheet = (dose: DoseEtat, type: DoseSheetType) => {
+    setSheet({ dose, type });
+    setSheetOuverte(true);
+  };
+  const validerPris = async (dose: Dose) => {
+    await agir(dose, 'PRIS');
+    setSheetOuverte(false);
+  };
+  const validerReport = async (dose: Dose, jusqua: Date) => {
+    await agir(dose, 'REPORTE', jusqua);
+    setSheetOuverte(false);
+  };
 
   // En espace aidant, on nomme le patient suivi dans les titres
   const [suivi, setSuivi] = useState<SelectedPatient | null>(null);
@@ -112,10 +131,21 @@ export function BoiteNotificationsScreen() {
               </View>
               <BadgeEtat etat={d.etat} reporteJusqua={d.reporteJusqua} />
             </View>
-            {d.etat === 'EN_ATTENTE' && <BoutonsPrise onAction={(s) => agir(d, s)} />}
+            {d.etat === 'EN_ATTENTE' && (
+              <BoutonsPrise onPris={() => ouvrirSheet(d, 'PRIS')} onReporter={() => ouvrirSheet(d, 'REPORTE')} />
+            )}
           </Card>
         ))}
       </ScrollView>
+
+      <DoseSheet
+        visible={sheetOuverte}
+        type={sheet?.type ?? 'PRIS'}
+        dose={sheet?.dose ?? null}
+        onClose={() => setSheetOuverte(false)}
+        onConfirmPris={validerPris}
+        onConfirmReport={validerReport}
+      />
     </SafeAreaView>
   );
 }

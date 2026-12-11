@@ -17,8 +17,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { colors, spacing } from '@/theme';
 import { ApiError } from '@/utils/api';
-import { changerMotDePasse, telechargerMesDonnees } from '@/utils/compte';
-import { messageErreurExport, partagerTexte } from '@/utils/partage';
+import { changerMotDePasse, preparerExportPdf, telechargerMesDonnees } from '@/utils/compte';
+import { messageErreurExport, partagerTexte, partagerUri } from '@/utils/partage';
 import { SubPageHeader } from '../../../components/SubPageHeader';
 
 const BORDER = '#D6E6F5';
@@ -59,8 +59,24 @@ export default function PrivacyScreen() {
     }
   };
 
-  // Télécharge mes données (JSON) puis ouvre le menu de partage du téléphone
-  const onExportData = async () => {
+  // Export lisible : PDF (expo-print) puis menu de partage du téléphone
+  const exporterPdf = async () => {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      const { html } = await preparerExportPdf();
+      const Print = await import('expo-print');
+      const { uri } = await Print.printToFileAsync({ html });
+      await partagerUri(uri, 'application/pdf', 'com.adobe.pdf');
+    } catch (e) {
+      Alert.alert('Export impossible', e instanceof ApiError ? e.message : messageErreurExport(e));
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  // Export technique : fichier JSON brut (portabilité des données)
+  const exporterJson = async () => {
     if (exporting) return;
     setExporting(true);
     try {
@@ -71,6 +87,16 @@ export default function PrivacyScreen() {
     } finally {
       setExporting(false);
     }
+  };
+
+  // Le PDF est proposé en premier ; le JSON reste disponible pour un usage technique
+  const onExportData = () => {
+    if (exporting) return;
+    Alert.alert('Exporter mes données', 'Dans quel format ?', [
+      { text: 'PDF (lisible)', onPress: exporterPdf },
+      { text: 'JSON (technique)', onPress: exporterJson },
+      { text: 'Annuler', style: 'cancel' },
+    ]);
   };
 
   const onDeleteAccount = () => {
@@ -187,7 +213,7 @@ export default function PrivacyScreen() {
             <View style={styles.rowText}>
               <Text style={styles.rowTitle}>Exporter mes données</Text>
               <Text style={styles.rowSub}>
-                Compte, traitements, prises, rendez-vous… (fichier JSON)
+                Compte, traitements, prises, rendez-vous… (PDF ou JSON)
               </Text>
             </View>
             {exporting ? (

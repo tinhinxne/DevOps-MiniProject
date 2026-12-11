@@ -19,9 +19,23 @@ export async function changerMotDePasse(currentPassword: string, newPassword: st
   });
 }
 
-// Télécharge mes données : le texte JSON prêt à être enregistré + le nom du fichier.
+// Mes données brutes (réponse de GET /profile/export), utilisées pour le PDF et le JSON.
+export async function chargerMesDonnees(): Promise<Record<string, any>> {
+  return apiFetch('/profile/export', { headers: await authHeaders() });
+}
+
+const jourExport = (data: Record<string, any>) =>
+  String(data.exporte_le ?? new Date().toISOString()).slice(0, 10);
+
+// Export technique : le texte JSON prêt à être enregistré + le nom du fichier.
 export async function telechargerMesDonnees(): Promise<{ nom: string; contenu: string }> {
-  const data = await apiFetch('/profile/export', { headers: await authHeaders() });
-  const jour = String(data.exporte_le ?? new Date().toISOString()).slice(0, 10);
-  return { nom: `meditrack-export-${jour}.json`, contenu: JSON.stringify(data, null, 2) };
+  const data = await chargerMesDonnees();
+  return { nom: `meditrack-export-${jourExport(data)}.json`, contenu: JSON.stringify(data, null, 2) };
+}
+
+// Export lisible : le HTML du PDF + le nom du fichier.
+export async function preparerExportPdf(): Promise<{ nom: string; html: string }> {
+  const { exportDonneesHtml } = await import('@/features/profil/exportPdf');
+  const data = await chargerMesDonnees();
+  return { nom: `meditrack-export-${jourExport(data)}.pdf`, html: exportDonneesHtml(data) };
 }

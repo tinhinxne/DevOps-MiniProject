@@ -64,9 +64,10 @@ export function useDoses() {
   const nbEnAttente = recentes.filter((d) => d.etat === 'EN_ATTENTE').length;
 
   // Téléphone seulement : note le statut en local et annule les relances de cette prise
+  // reporteJusqua : jusqu'à quand reporter (statut REPORTE), sinon le délai des réglages
   const agirLocal = useCallback(
-    async (dose: Dose, statut: StatutSaisi) => {
-      await definirStatut(dose, statut);
+    async (dose: Dose, statut: StatutSaisi, reporteJusqua?: Date) => {
+      await definirStatut(dose, statut, reporteJusqua);
       setStatuts(await lireStatuts());
       setNow(new Date());
       await planifierRappels(traitements);
@@ -77,9 +78,9 @@ export function useDoses() {
   // Téléphone + serveur : l'aidant et le bilan d'observance voient aussi la prise.
   // Si le serveur est injoignable, le statut reste noté sur le téléphone.
   const agir = useCallback(
-    async (dose: Dose, statut: StatutSaisi) => {
+    async (dose: Dose, statut: StatutSaisi, reporteJusqua?: Date) => {
       try {
-        await agirLocal(dose, statut);
+        await agirLocal(dose, statut, reporteJusqua);
       } catch {
         // pas de stockage local (ex. navigateur) : on continue avec le serveur
       }
@@ -95,7 +96,7 @@ export function useDoses() {
           datePrevue: dose.date.toISOString(),
           statut,
           ...(statut === 'REPORTE'
-            ? { reporteJusqua: new Date(Date.now() + delai * 60000).toISOString() }
+            ? { reporteJusqua: (reporteJusqua ?? new Date(Date.now() + delai * 60000)).toISOString() }
             : {}),
         });
       } catch (e) {
