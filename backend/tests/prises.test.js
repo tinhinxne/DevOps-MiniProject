@@ -363,7 +363,7 @@ describe('GET /prises/historique', () => {
     patientAutorise.mockResolvedValue('pa1');
     repondre(client, [
       [
-        'GROUP BY p.statut',
+        'GROUP BY 1',
         {
           rows: [
             { statut: 'PRIS', n: 3 },
@@ -379,26 +379,53 @@ describe('GET /prises/historique', () => {
     expect(res.status).toBe(200);
     expect(res.body).toEqual({
       jours: 14,
+      prevues: 6,
       pris: 3,
       oublie: 1,
       reporte: 2,
       enAttente: 0,
       tauxObservance: 75,
     });
-    expect(client.query.mock.calls[0][1]).toEqual(['pa1', 14]);
+    expect(client.query.mock.calls[0][1]).toEqual(['pa1', 14, 'Africa/Algiers', 120]);
   });
 
   it('200 : 7 jours par défaut, taux null s’il n’y a rien à comparer', async () => {
     const client = makeClient();
     pool.connect.mockResolvedValue(client);
     patientAutorise.mockResolvedValue('pa1');
-    repondre(client, [['GROUP BY p.statut', { rows: [] }]]);
+    repondre(client, [['GROUP BY 1', { rows: [] }]]);
 
     const res = await lister('/historique?patientId=pa1');
 
     expect(res.status).toBe(200);
     expect(res.body.jours).toBe(7);
+    expect(res.body.prevues).toBe(0);
     expect(res.body.tauxObservance).toBeNull();
+  });
+
+  it('200 : une dose sans réponse compte comme oubliée dans le taux', async () => {
+    const client = makeClient();
+    pool.connect.mockResolvedValue(client);
+    patientAutorise.mockResolvedValue('pa1');
+    // 5 doses prises, 51 jamais confirmées (le serveur les renvoie déjà en OUBLIE) : 5 / 56 = 9 %
+    repondre(client, [
+      [
+        'GROUP BY 1',
+        {
+          rows: [
+            { statut: 'PRIS', n: 5 },
+            { statut: 'OUBLIE', n: 51 },
+          ],
+        },
+      ],
+    ]);
+
+    const res = await lister('/historique?patientId=pa1&jours=30');
+
+    expect(res.status).toBe(200);
+    expect(res.body.prevues).toBe(56);
+    expect(res.body.oublie).toBe(51);
+    expect(res.body.tauxObservance).toBe(9);
   });
 
   it('500 si la base plante', async () => {

@@ -29,7 +29,8 @@ const COULEURS = [colors.success, colors.warning, colors.violet, colors.brand];
 // les prises prévues viennent des traitements, leur état vient du serveur
 // (et, à défaut, de ce que le téléphone a enregistré hors ligne).
 export function useSuiviPrises(date: Date) {
-  const { traitements, nbEnAttente, agir } = useDoses();
+  // agirLocal : cet écran envoie lui-même la prise au serveur (avec ses messages d'erreur)
+  const { traitements, nbEnAttente, agirLocal: agir } = useDoses();
 
   const [mode, setMode] = useState<Mode>('patient');
   const [patient, setPatient] = useState<SelectedPatient | null>(null);
