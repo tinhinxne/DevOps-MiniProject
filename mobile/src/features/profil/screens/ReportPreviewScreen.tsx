@@ -1,35 +1,23 @@
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useState } from 'react';
+import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { colors, spacing } from '@/theme';
-import { mockFollowed } from '../data/mockProfile';
-
-// TODO : remplacer ces données d'exemple par les vraies données (profil + historique des prises des 30 derniers jours)
-const report = {
-  patient: 'Sara Amrani',
-  period: '15 mai – 13 juin 2025',
-  generatedAt: '14 juin 2025 à 09:30',
-  stats: { adherence: 92, taken: 109, missed: 9, postponed: 4 },
-  summary: 'Bonne observance globale. Les prises du soir présentent davantage d\u2019oublis.',
-  treatments: [
-    { name: 'Metformine 500 mg', detail: '66 prises · 2 oublis', rate: 97 },
-    { name: 'Amlodipine 5 mg', detail: '28 prises · 2 oublis', rate: 93 },
-    { name: 'Vitamine D 1000 UI', detail: '15 prises · 5 oublis', rate: 83 },
-  ],
-  weeks: [
-    { label: 'Semaine 1', rate: 89 },
-    { label: 'Semaine 2', rate: 94 },
-    { label: 'Semaine 3', rate: 96 },
-    { label: 'Semaine 4', rate: 93 },
-  ],
-  alerts: [
-    '5 prises de Vitamine D oubliées, principalement après le déjeuner.',
-    '2 prises de Metformine reportées de plus de deux heures.',
-    'Aucun effet indésirable déclaré pendant la période.',
-  ],
-};
+import { formatDate } from '@/utils/datetime';
+import { ApiError } from '@/utils/api';
+import { messageErreurExport, partagerUri } from '@/utils/partage';
+import { chargerRapport, type RapportMedical } from '@/utils/rapport';
+import {
+  detailTraitement,
+  formaterGenere,
+  formaterPeriode,
+  formaterTaux,
+  nomComplet,
+  plur,
+  rapportHtml,
+} from '../reportUtils';
 
 const TEAL = '#0E9F8E';
 const BLUE = '#0B8DC4';
@@ -53,15 +41,46 @@ export default function ReportPreviewScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
 
-  // Mode aidant : personId est fourni. Mode patient : il est absent.
+  // Mode aidant : personId est fourni. Mode patient : il est absent (mon propre rapport).
   const { personId } = useLocalSearchParams<{ personId?: string }>();
-  const person = mockFollowed.find((p) => p.id === personId);
 
-  // TODO : charger les vraies données de la personne (person?.id) ; pour l'instant on remplace seulement le nom
-  const patientName = person ? person.name : report.patient;
+  const [rapport, setRapport] = useState<RapportMedical | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
 
-  const onExport = () => {
-    // TODO : générer le PDF (expo-print) puis le partager (expo-sharing)
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      setRapport(await chargerRapport(personId));
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : 'Chargement impossible.');
+    } finally {
+      setLoading(false);
+    }
+  }, [personId]);
+
+  // Recharge à chaque retour sur l'écran
+  useFocusEffect(
+    useCallback(() => {
+      load();
+    }, [load])
+  );
+
+  // PDF du rapport (expo-print) puis menu de partage du téléphone (expo-sharing)
+  const onExport = async () => {
+    if (!rapport || exporting) return;
+    setExporting(true);
+    try {
+      const Print = await import('expo-print');
+      const { uri } = await Print.printToFileAsync({ html: rapportHtml(rapport) });
+      await partagerUri(uri, 'application/pdf', 'com.adobe.pdf');
+    } catch (e) {
+      Alert.alert('Export impossible', messageErreurExport(e));
+    } finally {
+      setExporting(false);
+    }
   };
 
   return (
@@ -77,125 +96,195 @@ export default function ReportPreviewScreen() {
           <Ionicons name="chevron-back" size={24} color="#0F172A" />
         </Pressable>
         <Text style={styles.headerTitle}>
-          {person ? `Rapport · ${person.name}` : 'Aperçu du rapport'}
+          {rapport && personId ? `Rapport · ${nomComplet(rapport.patient)}` : 'Aperçu du rapport'}
         </Text>
         <View style={styles.back} />
       </View>
 
-      <ScrollView
-        contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 110 }]}
-        showsVerticalScrollIndicator={false}>
-        {/* Feuille du rapport */}
-        <View style={styles.paper}>
-          {/* Titre */}
-          <View style={styles.titleRow}>
-            <View style={styles.titleText}>
-              <View style={styles.titleLine}>
-                <Text style={styles.brand}>1 sur 1</Text>
-                <Text style={styles.brandSub}> Ma santé</Text>
-              </View>
-              <Text style={styles.madeBy}>Réalisé par Mon1sur1</Text>
-              <View style={styles.meta}>
-                <Text style={styles.metaText}>
-                  <Text style={styles.metaBold}>Patient : </Text>
-                  {patientName}
-                </Text>
-                <Text style={styles.metaText}>
-                  <Text style={styles.metaBold}>Période du rapport : </Text>
-                  {report.period}
-                </Text>
-                <Text style={styles.metaText}>
-                  <Text style={styles.metaBold}>Généré le : </Text>
-                  {report.generatedAt}
-                </Text>
-              </View>
-            </View>
-            <View style={styles.logo}>
-              <Ionicons name="medical" size={26} color="#FFFFFF" />
-            </View>
-          </View>
-
-          <View style={styles.divider} />
-
-          <Text style={styles.disclaimer}>
-            Ce rapport est généré à partir des prises enregistrées dans l’application. Il présente
-            une synthèse de l’observance et ne remplace pas l’avis d’un professionnel de santé.
-          </Text>
-
-          {/* Synthèse */}
-          <SectionTitle>Synthèse de l’observance</SectionTitle>
-          <View style={styles.statsRow}>
-            <Stat value={`${report.stats.adherence}%`} label="Observance" color={TEAL} />
-            <Stat value={`${report.stats.taken}`} label="Bien prises" color={BLUE} />
-            <Stat value={`${report.stats.missed}`} label="Oubliées" color={ORANGE} />
-            <Stat value={`${report.stats.postponed}`} label="Reportées" color={AMBER} />
-          </View>
-          <View style={styles.note}>
-            <Text style={styles.noteText}>{report.summary}</Text>
-          </View>
-
-          {/* Détail des traitements */}
-          <SectionTitle>Détail des traitements</SectionTitle>
-          <View style={styles.treatments}>
-            {report.treatments.map((t) => (
-              <View key={t.name} style={styles.treatment}>
-                <Text style={styles.treatmentName}>{t.name}</Text>
-                <Text style={styles.treatmentDetail}>{t.detail}</Text>
-                <View style={styles.barRow}>
-                  <View style={styles.track}>
-                    <View style={[styles.fill, { width: `${t.rate}%` }]} />
-                  </View>
-                  <Text style={styles.rate}>{t.rate}%</Text>
-                </View>
-              </View>
-            ))}
-          </View>
-
-          {/* Évolution */}
-          <SectionTitle>Évolution sur les 4 dernières semaines</SectionTitle>
-          <View style={styles.weeksRow}>
-            {report.weeks.map((w) => (
-              <View key={w.label} style={styles.weekCard}>
-                <View style={styles.weekChartArea}>
-                  <View style={[styles.weekBar, { height: `${w.rate}%` }]} />
-                </View>
-                <View style={styles.weekFooter}>
-                  <Text style={styles.weekLabel}>{w.label}</Text>
-                  <Text style={styles.weekRate}>{w.rate}%</Text>
-                </View>
-              </View>
-            ))}
-          </View>
-
-          <View style={styles.divider} />
-
-          {/* Points d'attention */}
-          <SectionTitle>Points d’attention pour le médecin</SectionTitle>
-          <View style={styles.alerts}>
-            {report.alerts.map((a) => (
-              <View key={a} style={styles.alertRow}>
-                <Text style={styles.bullet}>•</Text>
-                <Text style={styles.alertText}>{a}</Text>
-              </View>
-            ))}
-          </View>
-
-          {/* Pied de page */}
-          <View style={styles.paperFooter}>
-            <Text style={styles.footerText}>Document confidentiel – Données déclarées par le patient</Text>
-            <Text style={styles.footerBrand}>mon1sur1.app</Text>
-          </View>
+      {loading ? (
+        <View style={styles.center}>
+          <ActivityIndicator color={BLUE} />
         </View>
-      </ScrollView>
+      ) : error || !rapport ? (
+        <View style={styles.center}>
+          <Text style={styles.errorText}>{error ?? 'Rapport indisponible.'}</Text>
+          <Pressable style={styles.retryBtn} onPress={load} accessibilityRole="button">
+            <Text style={styles.retryText}>Réessayer</Text>
+          </Pressable>
+        </View>
+      ) : (
+        <ScrollView
+          contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 110 }]}
+          showsVerticalScrollIndicator={false}>
+          {/* Feuille du rapport */}
+          <View style={styles.paper}>
+            {/* Titre */}
+            <View style={styles.titleRow}>
+              <View style={styles.titleText}>
+                <View style={styles.titleLine}>
+                  <Text style={styles.brand}>1 sur 1</Text>
+                  <Text style={styles.brandSub}> Ma santé</Text>
+                </View>
+                <Text style={styles.madeBy}>Réalisé par Mon1sur1</Text>
+                <View style={styles.meta}>
+                  <Text style={styles.metaText}>
+                    <Text style={styles.metaBold}>Patient : </Text>
+                    {nomComplet(rapport.patient)}
+                  </Text>
+                  {rapport.patient.dateNaissance ? (
+                    <Text style={styles.metaText}>
+                      <Text style={styles.metaBold}>Date de naissance : </Text>
+                      {formatDate(new Date(rapport.patient.dateNaissance))}
+                    </Text>
+                  ) : null}
+                  {rapport.patient.allergies ? (
+                    <Text style={styles.metaText}>
+                      <Text style={styles.metaBold}>Allergies : </Text>
+                      {rapport.patient.allergies}
+                    </Text>
+                  ) : null}
+                  {rapport.patient.maladiesChroniques ? (
+                    <Text style={styles.metaText}>
+                      <Text style={styles.metaBold}>Maladies chroniques : </Text>
+                      {rapport.patient.maladiesChroniques}
+                    </Text>
+                  ) : null}
+                  {rapport.medecins.length > 0 ? (
+                    <Text style={styles.metaText}>
+                      <Text style={styles.metaBold}>{plur(rapport.medecins.length, 'Médecin')} : </Text>
+                      {rapport.medecins
+                        .map((m) => (m.specialite ? `${m.nom} (${m.specialite})` : m.nom))
+                        .join(', ')}
+                    </Text>
+                  ) : null}
+                  <Text style={styles.metaText}>
+                    <Text style={styles.metaBold}>Période du rapport : </Text>
+                    {formaterPeriode(rapport)}
+                  </Text>
+                  <Text style={styles.metaText}>
+                    <Text style={styles.metaBold}>Généré le : </Text>
+                    {formaterGenere(rapport)}
+                  </Text>
+                </View>
+              </View>
+              <View style={styles.logo}>
+                <Ionicons name="medical" size={26} color="#FFFFFF" />
+              </View>
+            </View>
+
+            <View style={styles.divider} />
+
+            <Text style={styles.disclaimer}>
+              Ce rapport est généré à partir des prises enregistrées dans l’application. Il présente
+              une synthèse de l’observance et ne remplace pas l’avis d’un professionnel de santé.
+            </Text>
+
+            {/* Synthèse */}
+            <SectionTitle>Synthèse de l’observance</SectionTitle>
+            <View style={styles.statsRow}>
+              <Stat value={formaterTaux(rapport.stats.tauxObservance)} label="Observance" color={TEAL} />
+              <Stat value={`${rapport.stats.pris}`} label="Bien prises" color={BLUE} />
+              <Stat value={`${rapport.stats.oublis}`} label="Oubliées" color={ORANGE} />
+              <Stat value={`${rapport.stats.reportes}`} label="Reportées" color={AMBER} />
+            </View>
+            <View style={styles.note}>
+              <Text style={styles.noteText}>{rapport.resume}</Text>
+            </View>
+
+            {/* Détail des traitements */}
+            <SectionTitle>Détail des traitements</SectionTitle>
+            <View style={styles.treatments}>
+              {rapport.traitements.length === 0 ? (
+                <Text style={styles.emptyText}>
+                  Aucun traitement avec des prises prévues sur la période.
+                </Text>
+              ) : (
+                rapport.traitements.map((t) => (
+                  <View key={t.id} style={styles.treatment}>
+                    <Text style={styles.treatmentName}>
+                      {t.nom}
+                      {t.dosage ? ` ${t.dosage}` : ''}
+                    </Text>
+                    <Text style={styles.treatmentDetail}>{detailTraitement(t)}</Text>
+                    <View style={styles.barRow}>
+                      <View style={styles.track}>
+                        <View style={[styles.fill, { width: `${t.tauxObservance ?? 0}%` }]} />
+                      </View>
+                      <Text style={styles.rate}>{formaterTaux(t.tauxObservance)}</Text>
+                    </View>
+                  </View>
+                ))
+              )}
+            </View>
+
+            {/* Évolution */}
+            {rapport.semaines.length > 0 ? (
+              <>
+                <SectionTitle>
+                  {`Évolution sur les ${rapport.semaines.length} ${plur(
+                    rapport.semaines.length,
+                    'dernière semaine',
+                    'dernières semaines',
+                  )}`}
+                </SectionTitle>
+                <View style={styles.weeksRow}>
+                  {rapport.semaines.map((w, i) => (
+                    <View key={w.debut} style={styles.weekCard}>
+                      <View style={styles.weekChartArea}>
+                        <View style={[styles.weekBar, { height: `${w.tauxObservance ?? 0}%` }]} />
+                      </View>
+                      <View style={styles.weekFooter}>
+                        <Text style={styles.weekLabel}>{`Semaine ${i + 1}`}</Text>
+                        <Text style={styles.weekRate}>{formaterTaux(w.tauxObservance)}</Text>
+                      </View>
+                    </View>
+                  ))}
+                </View>
+              </>
+            ) : null}
+
+            <View style={styles.divider} />
+
+            {/* Points d'attention */}
+            <SectionTitle>Points d’attention pour le médecin</SectionTitle>
+            <View style={styles.alerts}>
+              {rapport.pointsAttention.length === 0 ? (
+                <Text style={styles.emptyText}>Aucun point d’attention sur la période.</Text>
+              ) : (
+                rapport.pointsAttention.map((a) => (
+                  <View key={a} style={styles.alertRow}>
+                    <Text style={styles.bullet}>•</Text>
+                    <Text style={styles.alertText}>{a}</Text>
+                  </View>
+                ))
+              )}
+            </View>
+
+            {/* Pied de page */}
+            <View style={styles.paperFooter}>
+              <Text style={styles.footerText}>Document confidentiel – Données déclarées par le patient</Text>
+              <Text style={styles.footerBrand}>mon1sur1.app</Text>
+            </View>
+          </View>
+        </ScrollView>
+      )}
 
       {/* Bouton Exporter */}
       <View style={[styles.exportHolder, { paddingBottom: insets.bottom + spacing.sm }]}>
         <Pressable
-          style={({ pressed }) => [styles.exportBtn, pressed && { opacity: 0.85 }]}
+          style={({ pressed }) => [
+            styles.exportBtn,
+            (pressed || !rapport || exporting) && { opacity: 0.6 },
+          ]}
           onPress={onExport}
+          disabled={!rapport || exporting}
           accessibilityRole="button">
-          <Ionicons name="document-text-outline" size={20} color="#FFFFFF" />
-          <Text style={styles.exportText}>Exporter</Text>
+          {exporting ? (
+            <ActivityIndicator color="#FFFFFF" />
+          ) : (
+            <Ionicons name="document-text-outline" size={20} color="#FFFFFF" />
+          )}
+          <Text style={styles.exportText}>{exporting ? 'Création du PDF…' : 'Exporter'}</Text>
         </Pressable>
       </View>
     </View>
@@ -204,6 +293,12 @@ export default function ReportPreviewScreen() {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.background },
+
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.md, padding: spacing.lg },
+  errorText: { fontSize: 14, color: '#B42318', textAlign: 'center' },
+  retryBtn: { paddingHorizontal: 18, paddingVertical: 10, borderRadius: 12, backgroundColor: BLUE },
+  retryText: { color: '#FFFFFF', fontWeight: '700', fontSize: 14 },
+  emptyText: { fontSize: 12, color: '#64748B' },
 
   header: {
     flexDirection: 'row',
