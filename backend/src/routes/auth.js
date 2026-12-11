@@ -12,7 +12,9 @@ const pool = require('../db');
 const requireAuth = require('../middleware/auth');
 const { validatePatients, addPatientsSuivis, listPatientsSuivis } = require('../lib/patients');
 
-const { loginLimiter, forgotLimiter, resetLimiter, registerLimiter } = require('../middleware/rateLimit');
+const {
+  loginLimiter, forgotLimiter, resetLimiter, registerLimiter, changePasswordLimiter,
+} = require('../middleware/rateLimit');
 
 const router = express.Router();
 const ROLES = ['PATIENT', 'AIDANT'];
@@ -285,7 +287,41 @@ router.get('/me', requireAuth, async (req, res) => {
   }
 });
 
+// POST /auth/change-password  { currentPassword, newPassword }  (Authorization: Bearer <token>)
+// Disponible dans les deux espaces (PATIENT et AIDANT) : le mot de passe est celui du compte.
+router.post('/change-password', requireAuth, changePasswordLimiter, async (req, res) => {
+  const { currentPassword, newPassword } = req.body || {};
+  if (!isStr(currentPassword) || !isStr(newPassword)) {
+    return fail(res, 400, 'CHAMPS_MANQUANTS', 'currentPassword et newPassword requis');
+  }
+  if (newPassword.length < 8) return fail(res, 400, 'MDP_COURT', 'Mot de passe : 8 caractères minimum');
+  // bcrypt ignore tout ce qui dépasse 72 octets : on refuse plutôt que de tronquer en silence
+  if (Buffer.byteLength(newPassword, 'utf8') > 72) {
+    return fail(res, 400, 'MDP_LONG', 'Mot de passe : 72 octets maximum');
+  }
+  if (newPassword === currentPassword) {
+    return fail(res, 400, 'MDP_IDENTIQUE', "Le nouveau mot de passe doit être différent de l'actuel");
+  }
 
+  try {
+    const { rows } = await pool.query('SELECT mdp_hash FROM utilisateur WHERE id = $1', [req.userId]);
+    if (!rows[0]) return fail(res, 401, 'TOKEN_INVALIDE', 'Session expirée');
+
+    // 400 et non 401/403 : le mobile ne doit pas y voir une session expirée et déconnecter la personne
+    if (!(await bcrypt.compare(currentPassword, rows[0].mdp_hash))) {
+      return fail(res, 400, 'MDP_ACTUEL_INCORRECT', 'Mot de passe actuel incorrect');
+    }
+
+    const hash = await bcrypt.hash(newPassword, 10);
+    await pool.query('UPDATE utilisateur SET mdp_hash = $1 WHERE id = $2', [hash, req.userId]);
+    // un code « mot de passe oublié » encore valide ne doit plus pouvoir écraser le nouveau mot de passe
+    await pool.query('DELETE FROM reset_mdp WHERE utilisateur_id = $1', [req.userId]);
+    return res.json({ ok: true });
+  } catch (err) {
+    req.log.error({ err }, 'change-password error');
+    return fail(res, 500, 'ERREUR_SERVEUR', 'Erreur serveur');
+  }
+});
 
 const CODE_TTL_MIN = 15;
 const MAX_TENTATIVES = 5;
