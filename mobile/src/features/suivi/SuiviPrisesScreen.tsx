@@ -3,14 +3,14 @@ import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-
 import { colors, fontSize, radius, spacing } from '../../theme';
 import { DayStrip } from './DayStrip';
+import { HistoriquePrises } from './HistoriquePrises';
 import { PriseItem } from './PriseItem';
 import type { PriseStatus } from './PriseItem';
 import { useSuiviPrises } from '../../utils/useSuiviPrises';
 import type { DoseSuivi } from '../../utils/useSuiviPrises';
-import { Button, Card, NotifBell } from '../../components';
+import { Button, Card, NotifBell, SegmentedTabs } from '../../components';
 import { hhmm } from '../../utils/rappels';
 
 const periodeDe = (heure: string) => {
@@ -33,6 +33,9 @@ const memeJour = (a: Date, b: Date) => a.toDateString() === b.toDateString();
 export function SuiviPrisesScreen() {
   const router = useRouter();
   const [date, setDate] = useState(new Date());
+
+  const [onglet, setOnglet] = useState<'jour' | 'historique'>('jour');
+
   const {
     mode,
     patient,
@@ -115,8 +118,28 @@ export function SuiviPrisesScreen() {
             </Pressable>
           </Card>
         ) : null}
+         <SegmentedTabs
+          options={[
+            { value: 'jour', label: 'Jour' },
+            { value: 'historique', label: 'Historique' },
+          ]}
+          value={onglet}
+          onChange={setOnglet}
+        />
 
+        {onglet === 'historique' ? (
+          <HistoriquePrises
+            patientId={patient?.id}
+            onChoisirJour={(d) => {
+              setDate(d);
+              setOnglet('jour');
+            }}
+          />
+        ) : (
+          <>
         <DayStrip selected={date} onSelect={setDate} />
+
+
 
         <View style={styles.dayRow}>
           <Text style={styles.dayLabel}>{titreJour}</Text>
@@ -185,9 +208,13 @@ export function SuiviPrisesScreen() {
                 ) : null}
               </PriseItem>
             );
-          })}
-        </View>
+            })}
+       </View>
+          </>
+        )}
       </ScrollView>
+
+      
     </SafeAreaView>
   );
 }

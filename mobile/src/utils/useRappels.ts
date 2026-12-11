@@ -1,12 +1,13 @@
 import { useCallback, useMemo, useState } from 'react';
 import { useFocusEffect } from 'expo-router';
-
 import { ApiError, listerTraitements } from './api';
 import type { TraitementApi } from './api';
+import { enregistrerPrise } from './prises';
 import {
   definirStatut,
   dosesDuJour,
   etatDose,
+  lireReglages,
   lireStatuts,
   planifierRappels,
   viderRappels,
@@ -66,8 +67,27 @@ export function useDoses() {
       await definirStatut(dose, statut);
       setStatuts(await lireStatuts());
       setNow(new Date());
-      await planifierRappels(traitements); // annule les relances de cette prise
+  await planifierRappels(traitements); // annule les relances de cette prise
+
+      // Envoi au serveur : c'est lui qui alimente le Suivi, l'Historique et l'alerte aux aidants
+      try {
+        const { delai } = await lireReglages();
+        await enregistrerPrise({
+          traitementId: dose.traitementId,
+          datePrevue: dose.date.toISOString(),
+          statut,
+          ...(statut === 'REPORTE'
+            ? { reporteJusqua: new Date(Date.now() + delai * 60000).toISOString() }
+            : {}),
+        });
+      } catch {
+        // hors ligne : le statut reste enregistré sur le téléphone
+      }
     },
+
+
+
+
     [traitements],
   );
 

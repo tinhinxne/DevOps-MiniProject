@@ -210,4 +210,52 @@ router.get('/historique', async (req, res) => {
   }
 });
 
+// GET /prises/bilan?patientId=...&from=...&to=...   (366 jours max)
+// Liste légère (date prévue + statut) des prises enregistrées sur une période passée,
+// pour l'historique filtrable par semaine / mois / année de la page Suivi.
+// Le regroupement par jour ou par mois est fait par l'app, dans le fuseau du téléphone.
+const BILAN_MAX_JOURS = 366;
+
+router.get('/bilan', async (req, res) => {
+  const from = lireDate(req.query.from);
+  const to = lireDate(req.query.to);
+  if (!from || !to)
+    return bad(res, 'PERIODE_INVALIDE', 'from et to requis (dates ISO avec fuseau)');
+  if (to.getTime() <= from.getTime())
+    return bad(res, 'PERIODE_INCOHERENTE', 'to doit être après from');
+  if (to.getTime() - from.getTime() > BILAN_MAX_JOURS * MS_JOUR)
+    return bad(res, 'PERIODE_TROP_LONGUE', `La période ne peut pas dépasser ${BILAN_MAX_JOURS} jours`);
+
+  const client = await pool.connect();
+  try {
+    const patientId = await patientAutorise(client, req.userId, req.query.patientId, req.role);
+    if (!patientId) return refusePatient(res);
+
+    const { rows } = await client.query(
+     `SELECT p.date_prevue, p.statut, m.nom_commercial AS nom
+         FROM prise p
+         JOIN traitement t ON t.id = p.traitement_id
+         JOIN medicament m ON m.id = t.medicament_id
+        WHERE t.patient_id = $1
+          AND p.date_prevue >= $2 AND p.date_prevue < $3
+          AND (p.date_prevue < now() OR p.statut <> 'EN_ATTENTE')
+        ORDER BY p.date_prevue`,
+      [patientId, from.toISOString(), to.toISOString()],
+    );
+    res.json({
+      prises: rows.map((r) => ({ datePrevue: r.date_prevue, statut: r.statut, nom: r.nom })),
+    });
+
+    
+
+
+  } catch (e) {
+    if (e.code === '22P02')
+      return introuvable(res, 'PATIENT_INTROUVABLE', 'Patient introuvable');
+    erreurServeur(res, e, 'bilan prises');
+  } finally {
+    client.release();
+  }
+});
+
 module.exports = router;

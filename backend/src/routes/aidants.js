@@ -3,13 +3,11 @@ const nodemailer = require('nodemailer');
 const pool = require('../db');
 const requireAuth = require('../middleware/auth');
 const { invitationLimiter } = require('../middleware/rateLimit');
-
+const { validerNom, validerTexte, validerEmail } = require('../lib/validation');
 const router = express.Router();
 router.use(express.urlencoded({ extended: false }));
 
 const fail = (res, status, code, error) => res.status(status).json({ code, error });
-
-const EMAIL_REGEX = /^\S+@\S+\.\S+$/;
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PUBLIC_URL = (process.env.PUBLIC_URL || `http://localhost:${process.env.PORT || 3000}`).replace(/\/$/, '');
 
@@ -52,7 +50,12 @@ router.post('/invitations', invitationLimiter, requireAuth, async (req, res) => 
     return fail(res, 400, 'CONTACT_INVALIDE', 'prenom, contact et canal requis');
   }
   const contactNorm = canal === 'EMAIL' ? String(contact).trim().toLowerCase() : String(contact).trim();
-  if (canal === 'EMAIL' && !EMAIL_REGEX.test(contactNorm)) {
+    const erreurPrenom = validerNom(String(prenom), 'Prénom');
+  if (erreurPrenom) return fail(res, 400, 'PRENOM_INVALIDE', erreurPrenom);
+  const erreurLien = lien ? validerTexte(String(lien), 'Lien') : null;
+  if (erreurLien) return fail(res, 400, 'LIEN_INVALIDE', erreurLien);
+  if (canal === 'EMAIL' && validerEmail(contactNorm)) {
+
     return fail(res, 400, 'CONTACT_INVALIDE', 'Adresse e-mail invalide');
   }
   if (canal === 'WHATSAPP' && !/^213[567]\d{8}$/.test(contactNorm)) {

@@ -9,6 +9,6 @@ const transporter = nodemailer.createTransport({
 });
 
 const sendMail = (opts) =>
-  transporter.sendMail({ from: `"MediTrack" <${process.env.MAIL_USER}>`, ...opts });
+  transporter.sendMail({ from: `"Maw3idi" <${process.env.MAIL_USER}>`, ...opts });
 
 module.exports = { sendMail };

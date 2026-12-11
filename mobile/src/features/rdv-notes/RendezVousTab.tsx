@@ -5,10 +5,14 @@ import { Button, DateTimeField, Input } from '../../components';
 import { colors, fontSize, radius, spacing } from '../../theme';
 import {
   creerNote,
-  creerRendezVous,
+creerRendezVous,
+  listerMedecins,
   listerRendezVous,
+  type Medecin,
   type RendezVousApi,
 } from '../../utils/api';
+import { filtrerTexte, validerTexte } from '../../utils/validation';
+
 import { formatShortDate, formatTime } from '../../utils/datetime';
 import { replanifierRdv } from '../../utils/rappels';
 import type { RendezVous } from './mock';
@@ -58,7 +62,14 @@ export function RendezVousTab(_props: Props) {
   const [items, setItems] = useState<Item[]>([]);
   const [date, setDate] = useState<Date | null>(null);
   const [time, setTime] = useState<Date | null>(null);
-  const [doctor, setDoctor] = useState('');
+   const [medecins, setMedecins] = useState<Medecin[]>([]);
+  const [medecinId, setMedecinId] = useState<string | null>(null);
+  const [nouveauMed, setNouveauMed] = useState(false);
+  const [medNom, setMedNom] = useState('');
+  const [medSpec, setMedSpec] = useState('');
+
+
+
   const [rappelChoix, setRappelChoix] = useState<RappelChoix>('AUCUN');
   const [rappelHeure, setRappelHeure] = useState<Date | null>(null);
   const [nuitConfirmee, setNuitConfirmee] = useState(false);
@@ -78,10 +89,24 @@ export function RendezVousTab(_props: Props) {
     })
     .catch((e: any) => setError(e.message || 'Impossible de charger les rendez-vous.'));
 
-  // Au chargement : on récupère les rendez-vous depuis le serveur
+  // Médecins déjà enregistrés pour ce patient (les mêmes que dans Ordonnances)
+  const chargerMedecins = () =>
+    listerMedecins()
+      .then((l) => {
+        setMedecins(l);
+        setNouveauMed(l.length === 0); // aucun médecin -> saisie directe
+      })
+      .catch(() => {
+        setMedecins([]);
+        setNouveauMed(true);
+      });
+
+  // Au chargement : on récupère les rendez-vous et les médecins depuis le serveur
   useEffect(() => {
     charger();
+    chargerMedecins();
   }, []);
+
 
   // Moment du rendez-vous (date + heure combinées)
   const quand =
@@ -148,7 +173,16 @@ export function RendezVousTab(_props: Props) {
       return setError("Cette date est dans le passé. Choisissez une date à partir d'aujourd'hui.");
     }
     if (!time || !quand) return setError('Choisissez une heure.');
-    if (!doctor.trim()) return setError('Indiquez le médecin.');
+    const medChoisi = medecins.find((m) => m.id === medecinId);
+    if (nouveauMed) {
+      const erreurMed =
+        validerTexte(medNom, 'Nom du médecin', true) || validerTexte(medSpec, 'Spécialité');
+      if (erreurMed) return setError(erreurMed);
+    } else if (!medChoisi) {
+      return setError('Choisissez le médecin ou ajoutez-en un nouveau.');
+    }
+
+
     if (quand.getTime() <= maintenant()) {
       return setError("La date et l'heure doivent être dans le futur.");
     }
@@ -174,12 +208,13 @@ export function RendezVousTab(_props: Props) {
 
     setSaving(true);
     try {
-      // « Dr Nom, spécialité » : avant la virgule = médecin, après = spécialité
-      const [nom, ...reste] = doctor.split(',');
+    // Médecin existant : le serveur le retrouve par son nom. Nouveau : le serveur le crée.
       const created = await creerRendezVous({
         dateRdv: quand.toISOString(),
-        medecin: nom.trim(),
-        specialite: reste.join(',').trim() || undefined,
+        medecin: nouveauMed ? medNom.trim() : medChoisi!.nom,
+        specialite: (nouveauMed ? medSpec.trim() : medChoisi!.specialite) || undefined,
+
+
         ...(rappelChoix !== 'AUCUN' && rappelHeure && rappelLe
           ? {
               rappelJour: rappelChoix,
@@ -207,7 +242,12 @@ export function RendezVousTab(_props: Props) {
       await charger(); // la liste revient du serveur, triée par date
       setDate(null);
       setTime(null);
-      setDoctor('');
+      setMedecinId(null);
+      setMedNom('');
+      setMedSpec('');
+      chargerMedecins(); // le nouveau médecin apparaît maintenant dans la liste
+
+
       setRappelChoix('AUCUN');
       setRappelHeure(null);
       setNuitConfirmee(false);
@@ -271,14 +311,59 @@ export function RendezVousTab(_props: Props) {
       </View>
       {erreurDate ? <Text style={styles.erreurChamp}>{erreurDate}</Text> : null}
       {erreurHeure ? <Text style={styles.erreurChamp}>{erreurHeure}</Text> : null}
+<View style={styles.rappelBlock}>
+        <Text style={styles.label}>Médecin</Text>
+        {!nouveauMed ? (
+          <View style={styles.chips}>
+            {medecins.map((m) => (
+              <Pressable
+                key={m.id}
+                onPress={() => setMedecinId(m.id)}
+                accessibilityRole="button"
+                style={[styles.chip, medecinId === m.id && styles.chipSelected]}
+              >
+                <Text style={[styles.chipText, medecinId === m.id && styles.chipTextSelected]}>
+                  {m.nom}
+                  {m.specialite ? ` (${m.specialite})` : ''}
+                </Text>
+              </Pressable>
+            ))}
+            <Pressable
+              onPress={() => {
+                setNouveauMed(true);
+                setMedecinId(null);
+              }}
+              accessibilityRole="button"
+              style={styles.chip}
+            >
+              <Text style={styles.chipText}>+ Nouveau médecin</Text>
+            </Pressable>
+          </View>
+        ) : (
+          <>
+            <Input
+              label="Nom du médecin"
+              labelColor={colors.textSoft}
+              value={medNom}
+              onChangeText={(t: string) => setMedNom(filtrerTexte(t))}
+              placeholder="Ex : Dr Benali"
+            />
+            <Input
+              label="Spécialité (facultatif)"
+              labelColor={colors.textSoft}
+              value={medSpec}
+              onChangeText={(t: string) => setMedSpec(filtrerTexte(t))}
+              placeholder="Ex : Cardiologue"
+            />
+            {medecins.length > 0 && (
+              <Pressable onPress={() => setNouveauMed(false)} accessibilityRole="button">
+                <Text style={styles.lienMedecin}>Choisir un médecin existant</Text>
+              </Pressable>
+            )}
+          </>
+        )}
+      </View>
 
-      <Input
-        label="Médecin"
-        labelColor={colors.textSoft}
-        value={doctor}
-        onChangeText={setDoctor}
-        placeholder="Dr Nom, spécialité"
-      />
 
       <View style={styles.rappelBlock}>
         <Text style={styles.label}>Rappel</Text>
@@ -402,6 +487,9 @@ const styles = StyleSheet.create({
   chipText: { fontSize: fontSize.sm, fontWeight: '700', color: colors.brand },
   chipTextSelected: { color: colors.white },
   hint: { fontSize: fontSize.sm, color: colors.textSoft },
+  
+    lienMedecin: { fontSize: fontSize.sm, fontWeight: '700', color: colors.brand },
+
   submit: { marginTop: spacing.sm },
   error: { color: 'red', fontSize: fontSize.sm, textAlign: 'center' },
   success: { color: colors.success, fontSize: fontSize.sm, textAlign: 'center', fontWeight: '600' },

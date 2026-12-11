@@ -410,4 +410,70 @@ describe('GET /prises/historique', () => {
     expect(res.body.code).toBe('ERREUR_SERVEUR');
     spy.mockRestore();
   });
+
+ 
+describe('GET /prises/bilan (historique semaine / mois / année)', () => {
+  const debut = '2026-01-01T00:00:00+01:00';
+  const fin = '2027-01-01T00:00:00+01:00';
+
+  it('401 sans token', async () => {
+    const res = await request(app).get(`/prises/bilan?patientId=pa1&from=${debut}&to=${fin}`);
+    expect(res.status).toBe(401);
+  });
+
+  it('400 si les dates manquent ou sont sans fuseau', async () => {
+    const res = await lister('/bilan?patientId=pa1&from=2026-01-01&to=2026-02-01');
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('PERIODE_INVALIDE');
+  });
+
+  it('400 si la période dépasse 366 jours', async () => {
+    const res = await lister(
+      `/bilan?patientId=pa1&from=${encodeURIComponent('2025-01-01T00:00:00Z')}&to=${encodeURIComponent('2027-01-01T00:00:00Z')}`,
+    );
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('PERIODE_TROP_LONGUE');
+  });
+
+  it('403 si le patient n’est pas autorisé', async () => {
+    pool.connect.mockResolvedValue(makeClient());
+    patientAutorise.mockResolvedValue(null);
+    const res = await lister(
+      `/bilan?patientId=pa1&from=${encodeURIComponent(debut)}&to=${encodeURIComponent(fin)}`,
+    );
+    expect(res.status).toBe(403);
+  });
+
+  it('200 : renvoie date prévue et statut de chaque prise', async () => {
+    const client = makeClient();
+    pool.connect.mockResolvedValue(client);
+    patientAutorise.mockResolvedValue('pa1');
+    repondre(client, [
+      [
+        'FROM prise p',
+        {
+          rows: [
+            { date_prevue: '2026-03-02T07:00:00.000Z', statut: 'PRIS', nom: 'Doliprane' },
+            { date_prevue: '2026-03-02T19:00:00.000Z', statut: 'OUBLIE', nom: 'Doliprane' },
+
+
+          ],
+        },
+      ],
+    ]);
+
+    const res = await lister(
+      `/bilan?patientId=pa1&from=${encodeURIComponent(debut)}&to=${encodeURIComponent(fin)}`,
+      'AIDANT',
+    );
+
+    expect(res.status).toBe(200);
+    expect(res.body.prises).toEqual([
+            { datePrevue: '2026-03-02T07:00:00.000Z', statut: 'PRIS', nom: 'Doliprane' },
+      { datePrevue: '2026-03-02T19:00:00.000Z', statut: 'OUBLIE', nom: 'Doliprane' },
+
+    ]);
+  });
+});
+
 });

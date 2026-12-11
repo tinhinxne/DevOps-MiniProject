@@ -14,6 +14,9 @@ import {
   type Patient,
 } from '../../utils/api';
 
+import { filtrerLettres, validerNom } from '../../utils/validation';
+
+
 const lienLabel = (l: Lien) => LIENS.find((x) => x.value === l)?.label ?? l;
 const initials = (p: { prenom: string; nom: string }) =>
   `${p.prenom[0] ?? ''}${p.nom[0] ?? ''}`.toUpperCase();
@@ -55,8 +58,15 @@ export function PatientSuivi() {
 
   // Créer un nouveau patient suivi, puis le choisir
   const handleCreate = async () => {
-    if (!canSubmit || saving) return;
+   if (!canSubmit || saving) return;
+    const erreur = validerNom(firstName, 'Prénom') || validerNom(lastName, 'Nom');
+    if (erreur) {
+      setError(erreur);
+      return;
+    }
     setError('');
+
+
     setSaving(true);
     try {
       const created = await addPatientsSuivis([
@@ -164,7 +174,7 @@ export function PatientSuivi() {
                   label="Prénom"
                   placeholder="Camille"
                   value={firstName}
-                  onChangeText={setFirstName}
+                 onChangeText={(t) => setFirstName(filtrerLettres(t))}
                   autoCapitalize="words"
                 />
               </View>
@@ -173,7 +183,7 @@ export function PatientSuivi() {
                   label="Nom"
                   placeholder="Martin"
                   value={lastName}
-                  onChangeText={setLastName}
+                onChangeText={(t) => setLastName(filtrerLettres(t))}
                   autoCapitalize="words"
                 />
               </View>

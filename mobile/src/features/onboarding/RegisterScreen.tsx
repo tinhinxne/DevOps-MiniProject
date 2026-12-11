@@ -16,6 +16,8 @@ import {
   type SavedAccount,
 } from '../../utils/api';
 
+import { filtrerLettres, validerEmail, validerNom, validerPseudo } from '../../utils/validation';
+
 export function RegisterScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ mode?: string }>();
@@ -66,9 +68,18 @@ export function RegisterScreen() {
         .map((p) => ({ ...p, nom: p.nom.trim(), prenom: p.prenom.trim() }))
         .filter((p) => p.nom || p.prenom);
       if (suivis.length === 0 || suivis.some((p) => !p.nom || !p.prenom)) {
-        setError('Ajoutez au moins un patient suivi (nom et prénom).');
+     setError('Ajoutez au moins un patient suivi (nom et prénom).');
         return;
       }
+      for (const p of suivis) {
+        const erreurPatient =
+          validerNom(p.prenom, 'Prénom du patient') || validerNom(p.nom, 'Nom du patient');
+        if (erreurPatient) {
+          setError(erreurPatient);
+          return;
+        }
+      }
+
     }
 
     if (quick) {
@@ -101,9 +112,15 @@ export function RegisterScreen() {
       }
     } else {
       if (!prenom.trim() || !nomUtil.trim() || !email.trim() || !password) {
-        setError('Tous les champs sont obligatoires.');
+     setError('Tous les champs sont obligatoires.');
         return;
       }
+      const erreur = validerNom(prenom, 'Prénom') || validerPseudo(nomUtil) || validerEmail(email);
+      if (erreur) {
+        setError(erreur);
+        return;
+      }
+
       if (password.length < 8) {
         setError('Le mot de passe doit contenir 8 caractères minimum.');
         return;
@@ -190,7 +207,7 @@ export function RegisterScreen() {
               label="Prénom"
               labelColor={colors.textSoft}
               value={prenom}
-              onChangeText={setPrenom}
+               onChangeText={(t: string) => setPrenom(filtrerLettres(t))}
               placeholder="Votre prénom"
               leftIcon={personIcon}
             />
@@ -255,7 +272,8 @@ export function RegisterScreen() {
                 label="Prénom du patient"
                 labelColor={colors.textSoft}
                 value={p.prenom}
-                onChangeText={(t: string) => updatePatient(i, { prenom: t })}
+                // onChangeText={(t: string) => updatePatient(i, { prenom: t })}
+               onChangeText={(t: string) => updatePatient(i, { prenom: filtrerLettres(t) })}
                 placeholder="Prénom"
                 leftIcon={personIcon}
               />
@@ -263,7 +281,8 @@ export function RegisterScreen() {
                 label="Nom du patient"
                 labelColor={colors.textSoft}
                 value={p.nom}
-                onChangeText={(t: string) => updatePatient(i, { nom: t })}
+                // onChangeText={(t: string) => updatePatient(i, { nom: t })}
+              onChangeText={(t: string) => updatePatient(i, { nom: filtrerLettres(t) })}
                 placeholder="Nom"
                 leftIcon={personIcon}
               />
