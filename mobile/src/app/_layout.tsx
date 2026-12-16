@@ -3,6 +3,8 @@ import * as Notifications from 'expo-notifications';
 import { useEffect, useRef } from 'react';
 import { AuthProvider } from '../features/auth/AuthContext';
 import { initNotifications } from '../utils/rappels';
+import { demarrerSync } from '@/db/sync';
+
 
 export default function RootLayout() {
   const router = useRouter();
@@ -15,6 +17,8 @@ export default function RootLayout() {
     started.current = true;
     router.replace('/splash');
   }, [navigationState?.key, router]);
+  useEffect(() => demarrerSync(), []);
+
 
   // Notifications : canaux Android + ouverture de la cloche au clic sur une notification
   useEffect(() => {

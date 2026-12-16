@@ -128,7 +128,11 @@ CREATE TABLE rendez_vous (
     date_rdv    TIMESTAMPTZ NOT NULL,
     lieu        VARCHAR(255),
     notes       TEXT,
-    rappel_actif BOOLEAN NOT NULL DEFAULT TRUE
+    rappel_actif BOOLEAN NOT NULL DEFAULT TRUE,
+    rappel       VARCHAR(200),                                    -- texte lisible écrit par le serveur
+    rappel_jour  VARCHAR(10) CHECK (rappel_jour IN ('MEME_JOUR','1J','2J')),
+    rappel_heure TIME,
+    rappel_le    TIMESTAMPTZ
 );
 
 CREATE TABLE note (
@@ -137,6 +141,7 @@ CREATE TABLE note (
     rendez_vous_id UUID REFERENCES rendez_vous(id) ON DELETE SET NULL,  -- 0..1
     type           type_note NOT NULL,
     contenu        TEXT NOT NULL,
+    fait           BOOLEAN NOT NULL DEFAULT FALSE,
     date_creation  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
