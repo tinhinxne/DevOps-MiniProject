@@ -33,8 +33,8 @@ import {
 } from '@/utils/api';
 import type { Medecin, TraitementApi } from '@/utils/api';
 import { ymd } from '@/utils/traitement';
+import { Medicament, Ordonnance } from './types';
 
-import { Medicament, Ordonnance } from './mock';
 import * as FileSystem from 'expo-file-system/legacy';
 type Onglet = 'ordonnances' | 'medicaments';
 
