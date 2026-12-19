@@ -15,17 +15,13 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-
-// import { medicaments } from '../traitements/mock';
 import { detecterInteractions, Interaction } from './interactions';
 import { Button, DateTimeField, Input } from '../../components';
 import { colors, fontSize, radius, spacing } from '../../theme';
 import { formatTime } from '../../utils/datetime';
-// import { FREQUENCES, getHabitMoments, Moment } from '../saisie_manuelle/mock';
+
 import { FREQUENCES } from '../saisie_manuelle/constants';
 
-// import { creerTraitement, modifierTraitement } from '../../utils/api';
-// import { creerTraitement, listerTraitements, modifierTraitement } from '../../utils/api';
 import {
   creerTraitement,
   listerHabitudes,
@@ -33,7 +29,7 @@ import {
   modifierTraitement,
 } from '../../utils/api';
 
-// import { momentDepuisLabel, ymd } from '../../utils/traitement';
+
 
 import { momentDepuisLabel, momentsDepuisHabitudes, Moment, ymd } from '../../utils/traitement';
 
