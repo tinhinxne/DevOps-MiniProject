@@ -12,7 +12,7 @@ La base de données est simulée (`jest.mock('../src/db')`) : aucun PostgreSQL n
 
 ## Résultat actuel
 
-**145 tests, 8 suites, tous verts.**
+**207 tests, 13 suites, tous verts.**
 
 | Fichier | Contenu |
 |---|---|
@@ -22,6 +22,14 @@ La base de données est simulée (`jest.mock('../src/db')`) : aucun PostgreSQL n
 | `middleware.test.js` | middlewares d'authentification |
 | `prises.test.js`, `rendezVous.test.js` | routes `/prises` et `/rendez-vous` |
 | `app.test.js`, `health.test.js` | application et sonde `/health` |
+
+
+| `changePassword.test.js` | `POST /auth/change-password` : `401` sans token, `400 MDP_ACTUEL_INCORRECT`, compte supprimé, erreur base |
+| `export.test.js` | `GET /profile/export` : export PATIENT et AIDANT en JSON, aucun secret dans l'export, cas sans fiche |
+| `rapport.test.js` | calcul de l'observance et route `GET /medical/rapport` |
+| `validation.test.js` | validation des champs (nom, téléphone algérien, date de naissance, email) et refus dans `PUT /profile` et les invitations d'aidants |
+| `sanity.test.js` | vérifie que la CI exécute bien les tests |
+
 
 ## Cas de sécurité vérifiés
 
@@ -36,15 +44,26 @@ La base de données est simulée (`jest.mock('../src/db')`) : aucun PostgreSQL n
 
 Les seuils sont définis dans `backend/jest.config.js` (`coverageThreshold`). La CI échoue si la couverture passe en dessous, sans modifier `ci.yml` : elle lance `npm test`.
 
-| Mesure | Seuil | Valeur au 07/12/2026 |
+<!-- | Mesure | Seuil | Valeur au 07/12/2026 |
 |---|---|---|
 | Instructions | 50 % | 53,3 % |
 | Branches | 34 % | 37,1 % |
 | Fonctions | 41 % | 44,2 % |
-| Lignes | 50 % | 54,4 % |
+| Lignes | 50 % | 54,4 % | -->
+
+| Mesure | Seuil | Valeur au 19/12/2026 |
+|---|---|---|
+| Instructions | 50 % | 61,5 % |
+| Branches | 34 % | 49,1 % |
+| Fonctions | 41 % | 57,9 % |
+| Lignes | 50 % | 62,5 % |
+
+
 
 ## Limites
 
-- Les routes `aidants`, `medical`, `notes`, `ordonnances`, `profile` et `traitements` ont encore peu de tests (9 à 23 % de couverture).
+<!-- - Les routes `aidants`, `medical`, `notes`, `ordonnances`, `profile` et `traitements` ont encore peu de tests (9 à 23 % de couverture). -->
+
+- Les routes `aidants`, `medical`, `notes`, `ordonnances` et `traitements` ont encore peu de tests (9 à 27 % de couverture).
 - La base est simulée : les requêtes SQL elles-mêmes ne sont pas exécutées.
 - Les tests de charge et de bout en bout (mobile vers API réelle) ne sont pas couverts.
