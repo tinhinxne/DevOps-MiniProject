@@ -1,6 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useState } from 'react';
+// import { useState } from 'react';
+
+import { useEffect, useState } from 'react';
+
 import {
   Alert,
   KeyboardAvoidingView,
@@ -12,15 +15,24 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-
-import { medicaments } from '../traitements/mock';
 import { detecterInteractions, Interaction } from './interactions';
 import { Button, DateTimeField, Input } from '../../components';
 import { colors, fontSize, radius, spacing } from '../../theme';
 import { formatTime } from '../../utils/datetime';
-import { FREQUENCES, getHabitMoments, Moment } from '../saisie_manuelle/mock';
-import { creerTraitement, modifierTraitement } from '../../utils/api';
-import { momentDepuisLabel, ymd } from '../../utils/traitement';
+
+import { FREQUENCES } from '../saisie_manuelle/constants';
+
+import {
+  creerTraitement,
+  listerHabitudes,
+  listerTraitements,
+  modifierTraitement,
+} from '../../utils/api';
+
+
+
+import { momentDepuisLabel, momentsDepuisHabitudes, Moment, ymd } from '../../utils/traitement';
+
 import { SelectField } from '../saisie_manuelle/SelectField';
 
 const DEFAULT_CUSTOM_TIME = new Date(2000, 0, 1, 15, 30);
@@ -63,18 +75,27 @@ export function ConfigurerPriseScreen() {
     }
   })();
 
-  const [moments, setMoments] = useState<Moment[]>(() => {
-    const base = getHabitMoments();
-    // heures déjà utilisées par le médicament mais absentes des habitudes -> on les ajoute
-    const extra = rappelsInit
-      .filter((r) => !base.some((m) => m.time === r.heure))
-      .map((r) => ({ id: `perso-${r.heure}`, label: 'Perso', time: r.heure }));
-    return [...base, ...extra];
-  });
-  const [selectedIds, setSelectedIds] = useState<string[]>(() => {
-    const base = getHabitMoments();
-    return rappelsInit.map((r) => base.find((m) => m.time === r.heure)?.id ?? `perso-${r.heure}`);
-  });
+  // const [moments, setMoments] = useState<Moment[]>(() => {
+  //   const base = getHabitMoments();
+  //   // heures déjà utilisées par le médicament mais absentes des habitudes -> on les ajoute
+  //   const extra = rappelsInit
+  //     .filter((r) => !base.some((m) => m.time === r.heure))
+  //     .map((r) => ({ id: `perso-${r.heure}`, label: 'Perso', time: r.heure }));
+  //   return [...base, ...extra];
+  // });
+  // const [selectedIds, setSelectedIds] = useState<string[]>(() => {
+  //   const base = getHabitMoments();
+  //   return rappelsInit.map((r) => base.find((m) => m.time === r.heure)?.id ?? `perso-${r.heure}`);
+  // });
+
+  const [moments, setMoments] = useState<Moment[]>([]);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [chargementMoments, setChargementMoments] = useState(true);
+
+
+
+
+
   const [customTime, setCustomTime] = useState<Date>(DEFAULT_CUSTOM_TIME);
   const [quantity, setQuantity] = useState(Number(params.quantite) || 1);
   const [frequence, setFrequence] = useState(FREQUENCES[0]);
@@ -90,10 +111,63 @@ export function ConfigurerPriseScreen() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
-  const interactions = detecterInteractions(
-    { nom, dci },
-    medicaments.map((m) => ({ nom: m.nom })),
-  );
+
+  const [existants, setExistants] = useState<{ nom: string }[]>([]);
+
+
+
+
+    useEffect(() => {
+    let actif = true;
+    listerHabitudes()
+      .then((h) => momentsDepuisHabitudes(h))
+      .catch(() => momentsDepuisHabitudes(null)) // réseau KO : heures par défaut
+      .then((base) => {
+        if (!actif) return;
+        // heures déjà utilisées par le médicament mais absentes des habitudes -> on les ajoute
+        const extra = rappelsInit
+          .filter((r) => !base.some((m) => m.time === r.heure))
+          .map((r) => ({ id: `perso-${r.heure}`, label: 'Perso', time: r.heure }));
+        setMoments([...base, ...extra]);
+        setSelectedIds(
+          rappelsInit.map((r) => base.find((m) => m.time === r.heure)?.id ?? `perso-${r.heure}`),
+        );
+        setChargementMoments(false);
+      });
+    return () => {
+      actif = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+
+
+
+
+
+useEffect(() => {
+  let actif = true;
+  listerTraitements(params.patientId)
+    .then((liste) => {
+      if (!actif) return;
+      // en modification, on s'exclut soi-même pour ne pas détecter une interaction avec soi
+      setExistants(liste.filter((t) => t.id !== params.id).map((t) => ({ nom: t.nom })));
+    })
+    .catch(() => {});
+  return () => {
+    actif = false;
+  };
+}, [params.patientId, params.id]);
+
+
+  // const interactions = detecterInteractions(
+  //   { nom, dci },
+  //   medicaments.map((m) => ({ nom: m.nom })),
+  // );
+
+    const interactions = detecterInteractions({ nom, dci }, existants);
+
+    
   const alerte = interactions[0];
   const unite = !forme || forme.length > 14 ? 'unité' : forme;
   const plural = (n: number) => (n > 1 && !unite.endsWith('s') ? `${unite}s` : unite);
@@ -242,6 +316,8 @@ export function ConfigurerPriseScreen() {
           </View>
 
           <Text style={styles.label}>Moments de prise (heures de « Mes habitudes »)</Text>
+                    {chargementMoments && <Text style={styles.subtitle}>Chargement…</Text>}
+
           <View style={styles.chips}>
             {moments.map((m) => {
               const selected = selectedIds.includes(m.id);
@@ -374,7 +450,8 @@ export function ConfigurerPriseScreen() {
             title={modeEdition ? 'Enregistrer les modifications' : 'Ajouter au traitement'}
             variant="deep"
             onPress={handleSave}
-            disabled={saving}
+            // disabled={saving}
+             disabled={saving || chargementMoments}
           />
         </View>
       </KeyboardAvoidingView>
