@@ -11,7 +11,7 @@ const request = require('supertest');
 const pool = require('../src/db');
 const app = require('../src/app');
 
-const TOKEN = '3f2b8c1e-5a4d-4c3b-9e8f-1a2b3c4d5e6f';
+const ID_INVITATION = '3f2b8c1e-5a4d-4c3b-9e8f-1a2b3c4d5e6f';
 const corps = { prenom: 'Karim', contact: 'Karim@Mail.DZ', canal: 'EMAIL', lien: 'ENFANT' };
 
 const inviter = (body) => request(app).post('/aidants/invitations').set(authHeader()).send(body);
@@ -21,7 +21,7 @@ const scenario = (client, avant = []) =>
   repondre(client, [
     ...avant,
     ['AS patient_id', { rows: [{ patient_id: 3, prenom: 'Sara' }] }],
-    ['INSERT INTO proche_notifie', { rows: [{ token: TOKEN }] }],
+    ['INSERT INTO proche_notifie', { rows: [{ token: ID_INVITATION }] }],
   ]);
 
 let client;
@@ -135,8 +135,8 @@ describe('POST /aidants/invitations : envoi', () => {
     const mail = mockSendMail.mock.calls[0][0];
     expect(mail.to).toBe('karim@mail.dz');
     expect(mail.subject).toMatch(/Invitation/);
-    expect(mail.text).toContain(`/aidants/invitations/${TOKEN}?choix=accepter`);
-    expect(mail.text).toContain(`/aidants/invitations/${TOKEN}?choix=refuser`);
+    expect(mail.text).toContain(`/aidants/invitations/${ID_INVITATION}?choix=accepter`);
+    expect(mail.text).toContain(`/aidants/invitations/${ID_INVITATION}?choix=refuser`);
     expect(mail.text).toContain('Sara');
     expect(requetes(client).at(-1)).toBe('COMMIT');
     expect(client.release).toHaveBeenCalledTimes(1);
@@ -145,7 +145,7 @@ describe('POST /aidants/invitations : envoi', () => {
   it('échappe le HTML dans le mail (le prénom du patient vient de la base)', async () => {
     repondre(client, [
       ['AS patient_id', { rows: [{ patient_id: 3, prenom: '<b>Sara</b>' }] }],
-      ['INSERT INTO proche_notifie', { rows: [{ token: TOKEN }] }],
+      ['INSERT INTO proche_notifie', { rows: [{ token: ID_INVITATION }] }],
     ]);
 
     await inviter(corps);
@@ -212,7 +212,7 @@ describe('POST /aidants/invitations : envoi', () => {
 });
 
 describe('GET /aidants/invitations/:token (page ouverte depuis l’e-mail)', () => {
-  const ouvrir = (token = TOKEN, requete = '') => request(app).get(`/aidants/invitations/${token}${requete}`);
+  const ouvrir = (token = ID_INVITATION, requete = '') => request(app).get(`/aidants/invitations/${token}${requete}`);
   const invitation = (surcharge = {}) => ({
     rows: [{ prenom: 'Karim', statut: 'EN_ATTENTE', prenom_patient: 'Sara', ...surcharge }],
   });
@@ -253,15 +253,15 @@ describe('GET /aidants/invitations/:token (page ouverte depuis l’e-mail)', () 
     const res = await ouvrir();
     expect(res.status).toBe(200);
     expect(res.headers['content-type']).toMatch(/text\/html/);
-    expect(res.text).toContain(`/aidants/invitations/${TOKEN}/reponse`);
+    expect(res.text).toContain(`/aidants/invitations/${ID_INVITATION}/reponse`);
     expect(res.text).toContain('name="choix" value="accepter"');
     expect(res.text).toContain('Sara');
-    expect(pool.query.mock.calls[0][1]).toEqual([TOKEN]);
+    expect(pool.query.mock.calls[0][1]).toEqual([ID_INVITATION]);
   });
 
   it('?choix=refuser propose de confirmer le refus', async () => {
     pool.query.mockResolvedValue(invitation());
-    const res = await ouvrir(TOKEN, '?choix=refuser');
+    const res = await ouvrir(ID_INVITATION, '?choix=refuser');
     expect(res.text).toContain('name="choix" value="refuser"');
     expect(res.text).toContain('class="no"');
   });
@@ -288,7 +288,7 @@ describe('GET /aidants/invitations/:token (page ouverte depuis l’e-mail)', () 
 });
 
 describe('POST /aidants/invitations/:token/reponse', () => {
-  const repondreInvitation = (choix, token = TOKEN) =>
+  const repondreInvitation = (choix, token = ID_INVITATION) =>
     request(app).post(`/aidants/invitations/${token}/reponse`).type('form').send({ choix });
 
   it('400 si le lien n’est pas un UUID', async () => {
@@ -311,7 +311,7 @@ describe('POST /aidants/invitations/:token/reponse', () => {
 
     expect(res.status).toBe(200);
     expect(res.text).toMatch(/Merci/);
-    expect(pool.query.mock.calls[0][1]).toEqual(['ACCEPTE', TOKEN]);
+    expect(pool.query.mock.calls[0][1]).toEqual(['ACCEPTE', ID_INVITATION]);
   });
 
   it('ne modifie que les invitations encore en attente (réponse non rejouable)', async () => {
@@ -327,12 +327,12 @@ describe('POST /aidants/invitations/:token/reponse', () => {
 
     expect(res.status).toBe(200);
     expect(res.text).toMatch(/refusée/);
-    expect(pool.query.mock.calls[0][1]).toEqual(['REFUSE', TOKEN]);
+    expect(pool.query.mock.calls[0][1]).toEqual(['REFUSE', ID_INVITATION]);
   });
 
   it('accepte aussi un corps JSON', async () => {
     pool.query.mockResolvedValue({ rowCount: 1 });
-    const res = await request(app).post(`/aidants/invitations/${TOKEN}/reponse`).send({ choix: 'accepter' });
+    const res = await request(app).post(`/aidants/invitations/${ID_INVITATION}/reponse`).send({ choix: 'accepter' });
     expect(res.status).toBe(200);
     expect(pool.query.mock.calls[0][1][0]).toBe('ACCEPTE');
   });
