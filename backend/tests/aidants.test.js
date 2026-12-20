@@ -58,6 +58,44 @@ describe('POST /aidants/invitations : validation', () => {
   });
 });
 
+describe('POST /aidants/invitations : prénom et lien (validation partagée)', () => {
+  it.each([
+    ['HTML', '<b>Karim</b>'],
+    ['chiffre', 'Karim2'],
+    ['une seule lettre', 'K'],
+    ['trop long', 'K'.repeat(51)],
+  ])('400 PRENOM_INVALIDE (prénom %s), sans connexion ni mail', async (_nom, prenom) => {
+    const res = await inviter({ ...corps, prenom });
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('PRENOM_INVALIDE');
+    expect(pool.connect).not.toHaveBeenCalled();
+    expect(mockSendMail).not.toHaveBeenCalled();
+  });
+
+  it.each([['HTML', '<script>'], ['chiffres', '1234'], ['trop long', 'l'.repeat(101)]])(
+    '400 LIEN_INVALIDE (lien %s)',
+    async (_nom, lien) => {
+      const res = await inviter({ ...corps, lien });
+      expect(res.status).toBe(400);
+      expect(res.body.code).toBe('LIEN_INVALIDE');
+      expect(pool.connect).not.toHaveBeenCalled();
+    },
+  );
+
+  it('le lien reste facultatif', async () => {
+    scenario(client);
+    const res = await inviter({ ...corps, lien: undefined });
+    expect(res.status).toBe(201);
+  });
+
+  it('accepte un prénom composé ou accentué', async () => {
+    scenario(client);
+    const res = await inviter({ ...corps, prenom: 'Jean-Éric' });
+    expect(res.status).toBe(201);
+    expect(appel(client, 'INSERT INTO proche_notifie')[1][1]).toBe('Jean-Éric');
+  });
+});
+
 describe('POST /aidants/invitations : envoi', () => {
   it('404 PATIENT_INTROUVABLE si l’utilisateur n’a pas d’espace patient', async () => {
     const res = await inviter(corps);
@@ -104,12 +142,17 @@ describe('POST /aidants/invitations : envoi', () => {
     expect(client.release).toHaveBeenCalledTimes(1);
   });
 
-  it('échappe le prénom dans le mail HTML', async () => {
-    scenario(client);
-    await inviter({ ...corps, prenom: '<b>Karim</b>' });
+  it('échappe le HTML dans le mail (le prénom du patient vient de la base)', async () => {
+    repondre(client, [
+      ['AS patient_id', { rows: [{ patient_id: 3, prenom: '<b>Sara</b>' }] }],
+      ['INSERT INTO proche_notifie', { rows: [{ token: TOKEN }] }],
+    ]);
+
+    await inviter(corps);
+
     const { html } = mockSendMail.mock.calls[0][0];
-    expect(html).not.toContain('<b>Karim</b>');
-    expect(html).toContain('&lt;b&gt;Karim&lt;/b&gt;');
+    expect(html).not.toContain('<b>Sara</b>');
+    expect(html).toContain('&lt;b&gt;Sara&lt;/b&gt;');
   });
 
   it('201 WHATSAPP : pas d’e-mail, numéro conservé tel quel', async () => {

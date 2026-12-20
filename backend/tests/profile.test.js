@@ -77,10 +77,45 @@ describe('PUT /profile : validation', () => {
     ['sans corps', undefined],
     ['prénom manquant', { email: 'sara@mail.dz' }],
     ['prénom vide', { prenom: '   ', email: 'sara@mail.dz' }],
-  ])('400 CHAMPS_MANQUANTS (%s)', async (_nom, body) => {
+    ['prénom d’une lettre', { prenom: 'S', email: 'sara@mail.dz' }],
+    ['prénom avec un chiffre', { prenom: 'Sara2', email: 'sara@mail.dz' }],
+    ['prénom avec du HTML', { prenom: '<b>Sara</b>', email: 'sara@mail.dz' }],
+    ['prénom trop long', { prenom: 'S'.repeat(51), email: 'sara@mail.dz' }],
+  ])('400 PRENOM_INVALIDE (%s)', async (_nom, body) => {
     const res = await modifier(body);
     expect(res.status).toBe(400);
-    expect(res.body.code).toBe('CHAMPS_MANQUANTS');
+    expect(res.body.code).toBe('PRENOM_INVALIDE');
+  });
+
+  it('accepte les prénoms composés, accentués ou en lettres arabes', async () => {
+    const client = makeClient();
+    pool.connect.mockResolvedValue(client);
+    repondre(client, []);
+    lireProfil();
+    for (const prenom of ['Jean-Pierre', 'Hélène', 'Marie Anne', 'محمد']) {
+      const res = await modifier({ prenom, email: 'sara@mail.dz' });
+      expect(res.status).toBe(200);
+    }
+  });
+
+  it.each([['chiffre', 'B3nali'], ['trop court', 'B'], ['HTML', '<i>x</i>']])(
+    '400 NOM_INVALIDE (nom %s)',
+    async (_nom, nom) => {
+      const res = await modifier({ ...valide, nom });
+      expect(res.status).toBe(400);
+      expect(res.body.code).toBe('NOM_INVALIDE');
+    },
+  );
+
+  it.each([
+    ['trop court', '12345'],
+    ['lettres', 'abcdefghij'],
+    ['indicatif étranger', '+33612345678'],
+    ['mauvais préfixe mobile', '0455123456'],
+  ])('400 TELEPHONE_INVALIDE (%s)', async (_nom, telephone) => {
+    const res = await modifier({ ...valide, telephone });
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('TELEPHONE_INVALIDE');
   });
 
   it.each([['absent', undefined], ['sans @', 'sara.mail.dz'], ['sans domaine', 'sara@mail']])(
@@ -92,7 +127,14 @@ describe('PUT /profile : validation', () => {
     },
   );
 
-  it.each([['trop court', 'ab'], ['trop long', 'x'.repeat(51)]])(
+  it.each([
+    ['trop court', 'ab'],
+    ['trop long', 'x'.repeat(21)],
+    ['sans chiffre', 'sara_b'],
+    ['sans symbole', 'sara2024'],
+    ['sans lettre', '123_456'],
+    ['caractère interdit', 'sara b2!'],
+  ])(
     '400 NOM_UTIL_INVALIDE (%s)',
     async (_nom, nom_util) => {
       const res = await modifier({ ...valide, nom_util });
@@ -101,10 +143,21 @@ describe('PUT /profile : validation', () => {
     },
   );
 
-  it('400 DATE_INVALIDE si la date de naissance n’est pas AAAA-MM-JJ', async () => {
-    const res = await modifier({ ...valide, date_naissance: '17/05/1990' });
+  it.each([
+    ['format JJ/MM/AAAA', '17/05/1990'],
+    ['date inexistante (31 février)', '1990-02-31'],
+    ['avant 1900', '1899-12-31'],
+    ['dans le futur', '2999-01-01'],
+  ])('400 DATE_INVALIDE (%s)', async (_nom, date_naissance) => {
+    const res = await modifier({ ...valide, date_naissance });
     expect(res.status).toBe(400);
     expect(res.body.code).toBe('DATE_INVALIDE');
+    expect(pool.connect).not.toHaveBeenCalled();
+  });
+
+  it('l’ordre des contrôles : le prénom est signalé avant l’email', async () => {
+    const res = await modifier({ prenom: '', email: 'pas-un-email' });
+    expect(res.body.code).toBe('PRENOM_INVALIDE');
   });
 
   it('ne touche pas à la base quand la validation échoue', async () => {
@@ -121,7 +174,7 @@ describe('PUT /profile : mise à jour', () => {
     lireProfil();
 
     const res = await modifier({
-      nom_util: '  sara_b  ',
+      nom_util: '  sara.b2  ',
       prenom: '  Sara ',
       nom: ' Benali ',
       email: '  Sara@Mail.DZ ',
@@ -133,9 +186,26 @@ describe('PUT /profile : mise à jour', () => {
     expect(res.body.profile.email).toBe('sara@mail.dz');
     expect(requetes(client)[0]).toBe('BEGIN');
     expect(requetes(client).at(-1)).toBe('COMMIT');
-    expect(appel(client, 'UPDATE utilisateur')[1]).toEqual([1, 'sara_b', 'Sara', 'sara@mail.dz']);
-    expect(appel(client, 'UPDATE patient')[1]).toEqual([1, 'Benali', 'Sara', '0555123456', '1990-05-17']);
+    expect(appel(client, 'UPDATE utilisateur')[1]).toEqual([1, 'sara.b2', 'Sara', 'sara@mail.dz']);
+    expect(appel(client, 'UPDATE patient')[1]).toEqual([1, 'Benali', 'Sara', '+213555123456', '1990-05-17']);
     expect(client.release).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['avec espaces', '05 55 12 34 56', '+213555123456'],
+    ['avec indicatif +213', '+213555123456', '+213555123456'],
+    ['avec indicatif 00213', '00213555123456', '+213555123456'],
+    ['fixe', '023 45 67 89', '+21323456789'],
+  ])('enregistre le téléphone au format +213 (%s)', async (_nom, telephone, attendu) => {
+    const client = makeClient();
+    pool.connect.mockResolvedValue(client);
+    repondre(client, []);
+    lireProfil();
+
+    const res = await modifier({ ...valide, telephone });
+
+    expect(res.status).toBe(200);
+    expect(appel(client, 'UPDATE patient')[1][3]).toBe(attendu);
   });
 
   it('champs facultatifs absents : nom_util inchangé, nom = prénom, valeurs nulles', async () => {
@@ -165,12 +235,12 @@ describe('PUT /profile : mise à jour', () => {
     expect(client.release).toHaveBeenCalledTimes(1);
   });
 
-  it('400 DATE_INVALIDE si PostgreSQL refuse la date (ex. 31 février)', async () => {
+  it('400 DATE_INVALIDE si PostgreSQL refuse quand même la date (filet de sécurité)', async () => {
     const client = makeClient();
     pool.connect.mockResolvedValue(client);
     repondre(client, [['UPDATE patient', erreurPg('22008')]]);
 
-    const res = await modifier({ ...valide, date_naissance: '1990-02-31' });
+    const res = await modifier({ ...valide, date_naissance: '1990-05-17' });
 
     expect(res.status).toBe(400);
     expect(res.body.code).toBe('DATE_INVALIDE');
