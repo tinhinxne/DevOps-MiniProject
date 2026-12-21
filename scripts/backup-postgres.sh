@@ -24,6 +24,7 @@ RETENTION_DAYS="${RETENTION_DAYS:-14}"
 
 mkdir -p "$BACKUP_DIR"
 FICHIER="$BACKUP_DIR/medtrack-$(date +%Y%m%d-%H%M%S).sql.gz"
+trap 'rm -f "$FICHIER"' ERR
 
 # Options : pas de propriétaires ni de droits (la restauration marche avec un autre
 # utilisateur), et DROP ... IF EXISTS pour pouvoir restaurer sur une base non vide.
@@ -33,7 +34,7 @@ if command -v pg_dump >/dev/null 2>&1; then
   pg_dump "${OPTIONS[@]}" "$DATABASE_URL" | gzip > "$FICHIER"
 elif command -v docker >/dev/null 2>&1; then
   echo "pg_dump introuvable : utilisation de l'image Docker postgres:18-alpine"
-  docker run --rm postgres:17-alpine pg_dump "${OPTIONS[@]}" "$DATABASE_URL" | gzip > "$FICHIER"
+  docker run --rm postgres:18-alpine pg_dump "${OPTIONS[@]}" "$DATABASE_URL" | gzip > "$FICHIER"
 else
   echo "Erreur : ni pg_dump ni docker n'est installé." >&2
   rm -f "$FICHIER"
