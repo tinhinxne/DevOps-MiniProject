@@ -4,6 +4,7 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 import { formatShortDate } from '@/utils/datetime';
 import { dosesDuJour, DELAI_GRACE_MIN } from '@/utils/rappels';
 import { viderRapports } from './rapportCache';
+import { viderPhotos } from './photoCache';
 
 import {
   ApiError,
@@ -25,7 +26,7 @@ import {
   listerOrdonnances,getMedical
 } from '@/utils/api';
 
-import type { MedicalProfile,OrdonnanceApi,Medecin, NoteApi, RendezVousApi, TraitementApi } from '@/utils/api';
+import type { Patient, MedicalProfile,OrdonnanceApi,Medecin, NoteApi, RendezVousApi, TraitementApi } from '@/utils/api';
 import { enregistrerPrise, listerPrises } from '@/utils/prises';
 import type { HistoriquePrises, PriseBilan, PriseServeur, StatutPrise } from '@/utils/prises';
 
@@ -497,6 +498,24 @@ async function idCourant(): Promise<string> {
   if (!p) throw new Error('Aucun patient sélectionné');
   return p.id;
 }
+
+async function lirePatientsSuivisLocal(): Promise<Patient[]> {
+  const session = await getSession();
+  if (!session) throw new Error('Aucune session');
+  const db = await openDb();
+  const rows = await db.getAllAsync<Patient>(
+    `SELECT p.id, p.nom, p.prenom, a.lien FROM accompagnement a
+       JOIN patient p ON p.id = a.patient_id
+      WHERE a.utilisateur_id = ? ORDER BY p.prenom, p.nom`,
+    [session.userId],
+  );
+  // Rien de synchronisé : on garde le message « serveur injoignable » plutôt qu'une liste vide
+  if (!rows.length) throw new ApiError('Impossible de contacter le serveur.', 0, 'RESEAU');
+  return rows;
+}
+
+export const getPatientsSuivisAvecRepli = () =>
+  avecRepli(getPatientsSuivis, lirePatientsSuivisLocal);
 
 export async function listerNotesAvecRepli(): Promise<NoteApi[]> {
   const id = await idCourant();
@@ -1013,6 +1032,7 @@ export async function viderBaseLocale(): Promise<void> {
     await db.runAsync('DELETE FROM medicament');
   });
   await viderRapports();
+  await viderPhotos();
 }
 async function recopierMedical(db: SQLiteDatabase, id: string, m: MedicalProfile) {
   await db.runAsync(

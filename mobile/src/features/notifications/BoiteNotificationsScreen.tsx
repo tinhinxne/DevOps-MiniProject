@@ -12,10 +12,10 @@ import { colors, fontSize, spacing } from '@/theme';
 import {
   getMode,
   getSelectedPatient,
-  listerRendezVous,
   type RendezVousApi,
   type SelectedPatient,
 } from '@/utils/api';
+import { listerRendezVousAvecRepli } from '@/db/sync';
 import { hhmm, planifierRdvRappels, ymdLocal } from '../../utils/rappels';
 import type { Dose, DoseEtat } from '../../utils/rappels';
 import { useDoses } from '../../utils/useRappels';
@@ -52,13 +52,13 @@ export function BoiteNotificationsScreen() {
   // Rendez-vous : on les charge et on (re)planifie les notifications système
   const [rdvs, setRdvs] = useState<RendezVousApi[]>([]);
   useEffect(() => {
-    listerRendezVous()
+    listerRendezVousAvecRepli()
       .then((list) => {
         setRdvs(list);
         planifierRdvRappels(list); // annule les anciens "rdv-..." puis replanifie (pas de doublon)
       })
       .catch(() => {
-        // serveur injoignable : on garde l'écran tel quel
+        // ni serveur ni copie locale : on garde l'écran tel quel
       });
   }, []);
 

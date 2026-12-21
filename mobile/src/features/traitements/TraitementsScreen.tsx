@@ -37,7 +37,7 @@ import { avecRepli, lireTraitementsLocal ,lireOrdonnancesLocal} from '@/db/sync'
 import { ymd } from '@/utils/traitement';
 
 import { Medicament, Ordonnance } from './mock';
-import * as FileSystem from 'expo-file-system/legacy';
+import { photoEnCache } from '@/db/photoCache';
 type Onglet = 'ordonnances' | 'medicaments';
 
 const OPTIONS: { value: Onglet; label: string }[] = [
@@ -782,9 +782,8 @@ function PhotoPleine({ uri }: { uri: string }) {
   useEffect(() => {
     if (uri.startsWith('http')) {
       let annule = false;
-      const dest = FileSystem.cacheDirectory + uri.split('/ordonnances/')[1].replace('/', '_') + '.jpg';
-      FileSystem.downloadAsync(uri, dest, { headers: photoHeaders })
-        .then((r) => !annule && r.status === 200 && setLocal(r.uri))
+      photoEnCache(uri, photoHeaders)
+        .then((chemin) => !annule && chemin && setLocal(chemin))
         .catch(() => {});
       return () => {
         annule = true;
@@ -836,11 +835,10 @@ function MiniatureImage({ grande, uri }: { grande?: boolean; uri?: string }) {
   useEffect(() => {
     if (!uri || !uri.startsWith('http')) return;
     let annule = false;
-    const dest = FileSystem.cacheDirectory + uri.split('/ordonnances/')[1].replace('/', '_') + '.jpg';
-    FileSystem.downloadAsync(uri, dest, { headers: photoHeaders })
-      .then((r) => {
+    photoEnCache(uri, photoHeaders)
+      .then((chemin) => {
         if (annule) return;
-        if (r.status === 200) setLocal(r.uri);
+        if (chemin) setLocal(chemin);
         else setKo(true);
       })
       .catch((e) => {

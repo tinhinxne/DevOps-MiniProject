@@ -176,6 +176,12 @@ export default function ProfilScreen() {
         {isAidant ? (
           <>
             <MenuItem
+              title="Changer de personne"
+              subtitle="Choisir qui vous accompagnez"
+              icon="people-outline"
+              onPress={() => router.push('/patient-suivi' as Href)}
+            />
+            <MenuItem
               title="Profil médical"
               subtitle="Choisir la personne suivie"
               icon="stats-chart-outline"
