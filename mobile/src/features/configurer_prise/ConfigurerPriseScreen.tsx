@@ -1,10 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-
 import { useEffect, useState } from 'react';
-import { FREQUENCES, getHabitMoments, Moment, momentsDepuisHabitudes } from '../saisie_manuelle/mock';
-import { ApiError,getSelectedPatient,listerTraitements } from '../../utils/api';
-import { getMedicalAvecRepli ,creerTraitementAvecRepli} from '@/db/sync';
 import {
   Alert,
   KeyboardAvoidingView,
@@ -17,14 +13,21 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { medicaments } from '../traitements/mock';
-import { detecterInteractions, Interaction } from './interactions';
+import {
+  avecRepli,
+  creerTraitementAvecRepli,
+  getMedicalAvecRepli,
+  lireTraitementsLocal,
+  modifierTraitementAvecRepli,
+} from '@/db/sync';
 import { Button, DateTimeField, Input } from '../../components';
 import { colors, fontSize, radius, spacing } from '../../theme';
+import { ApiError, getSelectedPatient, listerTraitements } from '../../utils/api';
 import { formatTime } from '../../utils/datetime';
-import { modifierTraitementAvecRepli ,avecRepli,lireTraitementsLocal} from '@/db/sync';
-import { momentDepuisLabel, ymd } from '../../utils/traitement';
+import { momentDepuisLabel, momentsDepuisHabitudes, Moment, ymd } from '../../utils/traitement';
+import { FREQUENCES } from '../saisie_manuelle/constants';
 import { SelectField } from '../saisie_manuelle/SelectField';
+import { detecterInteractions, Interaction } from './interactions';
 
 const DEFAULT_CUSTOM_TIME = new Date(2000, 0, 1, 15, 30);
 const fmtDate = (d: Date) => d.toLocaleDateString('fr-FR');
@@ -66,18 +69,27 @@ export function ConfigurerPriseScreen() {
     }
   })();
 
-  const [moments, setMoments] = useState<Moment[]>(() => {
-    const base = getHabitMoments();
-    // heures déjà utilisées par le médicament mais absentes des habitudes -> on les ajoute
-    const extra = rappelsInit
-      .filter((r) => !base.some((m) => m.time === r.heure))
-      .map((r) => ({ id: `perso-${r.heure}`, label: 'Perso', time: r.heure }));
-    return [...base, ...extra];
-  });
-  const [selectedIds, setSelectedIds] = useState<string[]>(() => {
-    const base = getHabitMoments();
-    return rappelsInit.map((r) => base.find((m) => m.time === r.heure)?.id ?? `perso-${r.heure}`);
-  });
+  // const [moments, setMoments] = useState<Moment[]>(() => {
+  //   const base = getHabitMoments();
+  //   // heures déjà utilisées par le médicament mais absentes des habitudes -> on les ajoute
+  //   const extra = rappelsInit
+  //     .filter((r) => !base.some((m) => m.time === r.heure))
+  //     .map((r) => ({ id: `perso-${r.heure}`, label: 'Perso', time: r.heure }));
+  //   return [...base, ...extra];
+  // });
+  // const [selectedIds, setSelectedIds] = useState<string[]>(() => {
+  //   const base = getHabitMoments();
+  //   return rappelsInit.map((r) => base.find((m) => m.time === r.heure)?.id ?? `perso-${r.heure}`);
+  // });
+
+  const [moments, setMoments] = useState<Moment[]>([]);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [chargementMoments, setChargementMoments] = useState(true);
+
+
+
+
+
   const [customTime, setCustomTime] = useState<Date>(DEFAULT_CUSTOM_TIME);
   const [quantity, setQuantity] = useState(Number(params.quantite) || 1);
   const [frequence, setFrequence] = useState(FREQUENCES[0]);
@@ -92,38 +104,72 @@ export function ConfigurerPriseScreen() {
   const [instructions, setInstructions] = useState(params.instructions ?? '');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [existants, setExistants] = useState<{ nom: string }[]>([]);
+    // Moments : habitudes (avec repli hors ligne) + heures du médicament + heures « Perso »
   useEffect(() => {
-  getMedicalAvecRepli(params.patientId)
-    .then((p) => {
-      const base = momentsDepuisHabitudes(p.habitudes);
-      setMoments((cur) => {
-        const perso = cur.filter((m) => m.id.startsWith('perso-') && !base.some((b) => b.time === m.time));
-        return [...base, ...perso];
-      });
-      // en modification, on recoche les heures du médicament
-      if (modeEdition) {
-        setSelectedIds(
-          rappelsInit.map((r) => base.find((m) => m.time === r.heure)?.id ?? `perso-${r.heure}`),
+    let actif = true;
+    getMedicalAvecRepli(params.patientId)
+      .then((p) => momentsDepuisHabitudes(p.habitudes))
+      .catch(() => momentsDepuisHabitudes(null))
+      .then((base) => {
+        if (!actif) return;
+        const extra = rappelsInit
+          .filter((r) => !base.some((m) => m.time === r.heure))
+          .map((r) => ({ id: `perso-${r.heure}`, label: 'Perso', time: r.heure }));
+        setMoments((cur) => [
+          ...base,
+          ...extra,
+          ...cur.filter(
+            (m) =>
+              m.id.startsWith('perso-') &&
+              !base.some((b) => b.time === m.time) &&
+              !extra.some((e) => e.id === m.id),
+          ),
+        ]);
+        const coches = rappelsInit.map(
+          (r) => base.find((m) => m.time === r.heure)?.id ?? `perso-${r.heure}`,
         );
-      }
-    })
-    .catch(() => {});
-}, [params.patientId]);
-useEffect(() => {
-  if (!params.id) return;
-  (async () => {
-    const pid = params.patientId ?? (await getSelectedPatient())?.id;
-    if (!pid) return;
-    const liste = await avecRepli(() => listerTraitements(pid), () => lireTraitementsLocal(pid));
-    const f = liste.find((t) => t.id === params.id)?.frequence;
-    if (f && FREQUENCES.includes(f)) setFrequence(f);
-  })().catch(() => {});
-}, [params.id, params.patientId]);
+        // on garde aussi ce qui a été coché pendant le chargement
+        setSelectedIds((cur) => [
+          ...new Set([
+            ...coches,
+            ...cur.map((id) => base.find((m) => `perso-${m.time}` === id)?.id ?? id),
+          ]),
+        ]);
+        setChargementMoments(false);
+      });
+    return () => {
+      actif = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [params.patientId]);
 
-  const interactions = detecterInteractions(
-    { nom, dci },
-    medicaments.map((m) => ({ nom: m.nom })),
-  );
+  // Traitements existants : fréquence (en modification) + interactions
+  useEffect(() => {
+    let actif = true;
+    (async () => {
+      const pid = params.patientId ?? (await getSelectedPatient())?.id;
+      if (!pid) return;
+      const liste = await avecRepli(() => listerTraitements(pid), () => lireTraitementsLocal(pid));
+      if (!actif) return;
+      const f = liste.find((t) => t.id === params.id)?.frequence;
+      if (f && FREQUENCES.includes(f)) setFrequence(f);
+      setExistants(liste.filter((t) => t.id !== params.id).map((t) => ({ nom: t.nom })));
+    })().catch(() => {});
+    return () => {
+      actif = false;
+    };
+  }, [params.id, params.patientId]);
+  
+
+  // const interactions = detecterInteractions(
+  //   { nom, dci },
+  //   medicaments.map((m) => ({ nom: m.nom })),
+  // );
+
+    const interactions = detecterInteractions({ nom, dci }, existants);
+
+    
   const alerte = interactions[0];
   const unite = !forme || forme.length > 14 ? 'unité' : forme;
   const plural = (n: number) => (n > 1 && !unite.endsWith('s') ? `${unite}s` : unite);
@@ -276,6 +322,8 @@ useEffect(() => {
           </View>
 
           <Text style={styles.label}>Moments de prise (heures de « Mes habitudes »)</Text>
+                    {chargementMoments && <Text style={styles.subtitle}>Chargement…</Text>}
+
           <View style={styles.chips}>
             {moments.map((m) => {
               const selected = selectedIds.includes(m.id);
@@ -408,7 +456,8 @@ useEffect(() => {
             title={modeEdition ? 'Enregistrer les modifications' : 'Ajouter au traitement'}
             variant="deep"
             onPress={handleSave}
-            disabled={saving}
+            // disabled={saving}
+             disabled={saving || chargementMoments}
           />
         </View>
       </KeyboardAvoidingView>

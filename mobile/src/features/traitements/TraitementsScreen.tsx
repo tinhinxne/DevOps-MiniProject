@@ -35,9 +35,11 @@ import {
 import type { Medecin, TraitementApi } from '@/utils/api';
 import { avecRepli, lireTraitementsLocal ,lireOrdonnancesLocal,listerMedecinsAvecRepli, addMedecinAvecRepli, creerOrdonnanceAvecRepli, lireOrdonnancesEnAttente} from '@/db/sync';
 import { ymd } from '@/utils/traitement';
+import { Medicament, Ordonnance } from './types';
 
-import { Medicament, Ordonnance } from './mock';
 import { photoEnCache } from '@/db/photoCache';
+import * as FileSystem from 'expo-file-system/legacy';
+
 type Onglet = 'ordonnances' | 'medicaments';
 
 const OPTIONS: { value: Onglet; label: string }[] = [

@@ -12,3 +12,5 @@ build/
 # Photos d ordonnances : donnees de sante, ne jamais versionner
 backend/uploads/
 coverage/
+# Sauvegardes de la base (données réelles)
+backups/

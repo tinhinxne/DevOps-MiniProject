@@ -451,6 +451,16 @@ export async function listerMedecins(): Promise<Medecin[]> {
   return (await getMedical(await personIdCourant())).medecins;
 }
 
+
+
+// Heures de repas du patient courant (« Mes habitudes »)
+export async function listerHabitudes(): Promise<HabitudesRepas> {
+  return (await getMedical(await personIdCourant())).habitudes;
+}
+
+
+
+
 export async function creerMedecin(nom: string, specialite: string): Promise<Medecin> {
   return addMedecin(nom, specialite, await personIdCourant());
 }

@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import {
   KeyboardAvoidingView,
@@ -10,15 +11,16 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { getMedicalAvecRepli } from '@/db/sync';
 import { Button, DateTimeField, Input } from '../../components';
 import { colors, fontSize, radius, spacing } from '../../theme';
+import { ApiError, creerTraitement } from '../../utils/api';
 import { formatTime } from '../../utils/datetime';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { momentDepuisLabel, momentsDepuisHabitudes, Moment, ymd } from '../../utils/traitement';
+import { FORMES, FREQUENCES } from './constants';
 import { SelectField } from './SelectField';
-import { FORMES, FREQUENCES, getHabitMoments, Moment, momentsDepuisHabitudes } from './mock';
-import { creerTraitement, ApiError } from '../../utils/api';
-import { momentDepuisLabel, ymd } from '../../utils/traitement';
-import { getMedicalAvecRepli } from '@/db/sync';
+
 
 const DEFAULT_CUSTOM_TIME = new Date(2000, 0, 1, 15, 30);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -30,7 +32,13 @@ export function SaisieManuelleScreen() {
   const [name, setName] = useState('');
   const [dosage, setDosage] = useState('');
   const [forme, setForme] = useState(FORMES[0]);
-  const [moments, setMoments] = useState<Moment[]>(getHabitMoments());
+  // const [moments, setMoments] = useState<Moment[]>(getHabitMoments());
+
+
+    const [moments, setMoments] = useState<Moment[]>([]);
+  const [chargementMoments, setChargementMoments] = useState(true);
+
+
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [customTime, setCustomTime] = useState<Date>(DEFAULT_CUSTOM_TIME);
   const [frequence, setFrequence] = useState(FREQUENCES[0]);
@@ -42,17 +50,33 @@ export function SaisieManuelleScreen() {
 const [parBoite, setParBoite] = useState('');
   const [error, setError] = useState('');
   useEffect(() => {
-  getMedicalAvecRepli(patientId)
-    .then((p) => {
-      const base = momentsDepuisHabitudes(p.habitudes);
-      // on garde les heures personnalisées déjà ajoutées
-      setMoments((cur) => [
-        ...base,
-        ...cur.filter((m) => m.id.startsWith('perso-') && !base.some((b) => b.time === m.time)),
-      ]);
-    })
-    .catch(() => {}); // hors ligne : heures par défaut
-}, [patientId]);
+    let actif = true;
+   
+    getMedicalAvecRepli(patientId)
+      .then((p) => momentsDepuisHabitudes(p.habitudes))
+      .catch(() => momentsDepuisHabitudes(null)) // échec : heures par défaut
+      .then((base) => {
+        if (!actif) return;
+        // on garde les heures « Perso » déjà ajoutées, sans doublon
+        setMoments((cur) => [
+          ...base,
+          ...cur.filter((m) => m.id.startsWith('perso-') && !base.some((b) => b.time === m.time)),
+        ]);
+        setChargementMoments(false);
+      });
+    return () => {
+      actif = false;
+    };
+  }, [patientId]);
+
+
+
+
+
+
+
+
+
 
  const unit = forme.length > 14 ? 'unité' : forme.toLowerCase();
   const quantityLabel = `${quantity} ${unit}${quantity > 1 && !unit.endsWith('s') ? 's' : ''}`;
@@ -182,6 +206,10 @@ const stockRestant = unites > 0 ? (parseInt(boites, 10) || 1) * unites : undefin
           </View>
 
           <Text style={styles.label}>Moments de prise (heures de « Mes habitudes »)</Text>
+
+                    {chargementMoments && <Text style={styles.label}>Chargement…</Text>}
+
+
           <View style={styles.chips}>
             {moments.map((m) => {
               const selected = selectedIds.includes(m.id);
@@ -304,7 +332,7 @@ const stockRestant = unites > 0 ? (parseInt(boites, 10) || 1) * unites : undefin
 
         <View style={styles.footer}>
           {error ? <Text style={styles.error}>{error}</Text> : null}
-         <Button title="Enregistrer et activer les rappels" variant="deep" onPress={handleSave} disabled={saving} />
+         <Button title="Enregistrer et activer les rappels" variant="deep"  onPress={handleSave} disabled={saving || chargementMoments} />
         </View>
       </KeyboardAvoidingView>
     </SafeAreaView>
