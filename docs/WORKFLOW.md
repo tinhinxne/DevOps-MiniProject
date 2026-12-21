@@ -142,3 +142,53 @@ git push
 1. Créer `develop` : `git checkout -b develop` puis `git push -u origin develop`.
 2. Ajouter toute l'équipe en collaboratrices (Settings → Collaborators, rôle Write).
 3. Protéger `main` et `develop` (Settings → Branches) : exiger une Pull Request et que les contrôles `backend` et `mobile` de la CI réussissent avant fusion.
+## Mode hors ligne et gestion des conflits
+
+### Principe
+Le serveur (PostgreSQL) est la **source de vérité**. SQLite sur le téléphone est une
+copie de travail : `syncAll()` recopie le serveur dans SQLite, et les écrans relisent
+SQLite quand le réseau est coupé (`avecRepli`).
+
+### Ce qui peut être modifié hors ligne
+| Donnée | Opérations hors ligne |
+|---|---|
+| Prises | confirmer, reporter |
+| Notes | créer, cocher, supprimer |
+| Rendez-vous | créer |
+| Traitements | modifier, supprimer |
+
+La **création d'un traitement** est volontairement bloquée hors ligne : le serveur
+crée le médicament et génère les identifiants, et un traitement refusé après coup
+laisserait des rappels sur quelque chose qui n'existe pas.
+
+### Synchronisation
+Chaque modification locale est écrite dans SQLite et ajoutée à la file `operation_sync`
+(`EN_ATTENTE`). Dès que le réseau revient, `pousserEnAttente()` rejoue les opérations
+dans l'ordre. Ensuite seulement, `syncAll()` recopie l'état du serveur.
+
+### Règles de conflit
+1. **Une modification locale en attente n'est jamais écrasée par la synchro**
+   (lignes `EN_ATTENTE` ou `ERREUR` ignorées lors de la recopie).
+2. **À l'envoi, la version locale remplace celle du serveur** (dernier écrit gagne,
+   sans fusion champ par champ).
+3. **Si le serveur refuse l'opération (erreur 4xx), le serveur gagne** : l'opération
+   passe en `ERREUR`, l'utilisateur peut « Réessayer » ou « Abandonner ». Abandonner
+   supprime l'opération et la synchro suivante restaure l'état du serveur.
+4. Une suppression déjà faite côté serveur (404) est considérée comme réussie.
+5. Les erreurs réseau (0), 401, 408, 429 et 5xx ne sont pas des refus : l'opération
+   reste en attente et sera retentée.
+
+### Pourquoi ce choix
+- L'appli est un **suivi de médicaments pour une personne et ses aidants** : les
+  modifications simultanées de la même ligne sont rares.
+- Une fusion champ par champ (CRDT, horodatage par colonne) serait disproportionnée.
+- Le risque principal (perdre une prise confirmée) est couvert : une prise en attente
+  n'est jamais écrasée.
+
+### Limites connues
+- Si un aidant modifie un traitement pendant que le patient le modifie hors ligne,
+  la dernière synchronisation écrase l'autre.
+- Les ordonnances et leurs photos ne sont pas copiées en local : hors ligne, l'origine
+  d'un médicament est indiquée comme indisponible.
+- Une dose jamais touchée n'a pas de ligne locale : le bilan hors ligne peut sous-compter
+  les oublis par rapport au serveur.

@@ -503,6 +503,7 @@ export async function prochainRendezVous(patientId?: string): Promise<RendezVous
 }
 
 export async function creerRendezVous(body: {
+  id?: string; // généré par l'appli pour la création hors ligne
   dateRdv: string;
   medecin: string;
   specialite?: string;
@@ -542,6 +543,7 @@ export async function listerNotes(patientId?: string): Promise<NoteApi[]> {
 }
 
 export async function creerNote(body: {
+  id?: string; 
   type: 'QUESTION' | 'MEMO';
   contenu: string;
   rendezVousId?: string;

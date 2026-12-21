@@ -6,15 +6,16 @@ import { Card, GradientBox } from '../../components';
 import { colors, fontSize, radius, spacing } from '../../theme';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { useState, useCallback, useEffect } from 'react';
+import { BandeauSync } from '@/components/BandeauSync';
 import {
   getMode,
   getMyProfile,
   getSelectedPatient,
   type Mode,
-  listerRendezVous,
   type RendezVousApi,
   type SelectedPatient,
 } from '../../utils/api';
+import { avecRepli, lireHistoriqueLocal, listerRendezVousAvecRepli } from '@/db/sync';
 import { historiquePrises } from '../../utils/prises';
 import type { HistoriquePrises } from '../../utils/prises';
 import { formatShortDate, formatTime } from '../../utils/datetime';
@@ -221,7 +222,7 @@ const dateJour = new Date().toLocaleDateString('fr-FR', {
           // non connecté ou serveur injoignable : on garde « Bonjour » tout court
         });
 
-     listerRendezVous()
+    listerRendezVousAvecRepli()
   .then((r) => {
     planifierRdvRappels(r); // programme les notifications du téléphone
     if (!active) return;
@@ -254,7 +255,14 @@ const dateJour = new Date().toLocaleDateString('fr-FR', {
       return;
     }
     try {
-      setHisto(await historiquePrises(suivi.id, PERIODES[period].jours));
+      const jours = PERIODES[period].jours;
+      setHisto(
+        await avecRepli(
+          () => historiquePrises(suivi.id, jours),
+          () => lireHistoriqueLocal(suivi.id, jours),
+          ),
+          );
+
     } catch {
       setHisto(null);
     }
@@ -288,6 +296,7 @@ const dateJour = new Date().toLocaleDateString('fr-FR', {
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+        <BandeauSync />
         {/* En-tête */}
         <View style={styles.header}>
           <View>

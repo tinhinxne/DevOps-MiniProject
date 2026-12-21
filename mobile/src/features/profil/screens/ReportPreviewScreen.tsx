@@ -6,7 +6,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { colors, spacing } from '@/theme';
 import { formatDate } from '@/utils/datetime';
-import { ApiError } from '@/utils/api';
+import { ApiError, getSelectedPatient } from '@/utils/api';
+import { rapportAvecRepli } from '@/db/rapportCache';
 import { messageErreurExport, partagerUri } from '@/utils/partage';
 import { chargerRapport, type RapportMedical } from '@/utils/rapport';
 import {
@@ -53,7 +54,8 @@ export default function ReportPreviewScreen() {
     setLoading(true);
     setError(null);
     try {
-      setRapport(await chargerRapport(personId));
+            const cle = personId ?? (await getSelectedPatient())?.id ?? 'moi';
+      setRapport(await rapportAvecRepli(cle, () => chargerRapport(personId)));
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Chargement impossible.');
     } finally {

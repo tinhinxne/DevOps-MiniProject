@@ -5,6 +5,7 @@ const { patientAutorise, noteAutorisee } = require('../lib/acces');
 
 const router = express.Router();
 router.use(requireAuth);
+const ID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const TYPES = ['QUESTION', 'MEMO'];
 
@@ -54,6 +55,8 @@ router.post('/', async (req, res) => {
     return res.status(400).json({ code: 'TYPE_INVALIDE', error: 'Type invalide' });
   if (!contenu)
     return res.status(400).json({ code: 'CONTENU_MANQUANT', error: 'Contenu requis' });
+   if (b.id !== undefined && !ID_REGEX.test(String(b.id)))
+    return res.status(400).json({ code: 'ID_INVALIDE', error: 'Identifiant invalide' });
 
   const client = await pool.connect();
   try {
@@ -76,10 +79,19 @@ router.post('/', async (req, res) => {
     }
 
     const { rows } = await client.query(
-      `INSERT INTO note (patient_id, rendez_vous_id, type, contenu)
-       VALUES ($1,$2,$3,$4) RETURNING *`,
-      [patientId, rdvId, b.type, contenu]);
-    res.status(201).json({ note: sortie(rows[0]) });
+      `INSERT INTO note (id, patient_id, rendez_vous_id, type, contenu)
+       VALUES (COALESCE($1::uuid, gen_random_uuid()), $2, $3, $4, $5)
+       ON CONFLICT (id) DO NOTHING
+       RETURNING *`,
+      [b.id ?? null, patientId, rdvId, b.type, contenu]);
+    if (rows.length) return res.status(201).json({ note: sortie(rows[0]) });
+
+    // Déjà créée (retry après une coupure) : on renvoie l'existante si elle est bien à ce patient
+    const ex = await client.query(
+      'SELECT * FROM note WHERE id = $1 AND patient_id = $2', [b.id, patientId]);
+    if (!ex.rows[0])
+      return res.status(409).json({ code: 'ID_DEJA_UTILISE', error: 'Identifiant déjà utilisé' });
+    res.status(200).json({ note: sortie(ex.rows[0]) });
   } catch (e) {
     erreur(res, e, 'add note');
   } finally {

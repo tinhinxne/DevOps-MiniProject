@@ -15,17 +15,18 @@ import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { NotifBell } from '../../../components/NotifBell'
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-
-import { colors, spacing } from '@/theme';
 import {
   addMedecin,
   ApiError,
-  getMedical,
   removeMedecin,
   saveMedical,
   type HabitudesRepas,
   type Medecin,
 } from '@/utils/api';
+import { getMedicalAvecRepli } from '@/db/sync';
+
+import { colors, spacing } from '@/theme';
+
 import { SubPageHeader } from '../../../components/SubPageHeader';
 import {
   filtrerTexte,
@@ -154,7 +155,7 @@ export default function MedicalProfileScreen() {
 
     (async () => {
       try {
-        const p = await getMedical(personId);
+        const p = await getMedicalAvecRepli(personId);
         if (!active) return;
 
         const m = parseMaladies(p.maladies_chroniques);
@@ -264,7 +265,9 @@ export default function MedicalProfileScreen() {
         router.back()
       );
     } catch (e) {
-      notify('Erreur', errMessage(e, 'Enregistrement impossible.'));
+      notify('Erreur', e instanceof ApiError && e.status === 0
+  ? 'Connexion requise pour modifier le profil médical.'
+  : errMessage(e, 'Enregistrement impossible.'));
     } finally {
       setSaving(false);
     }
@@ -308,11 +311,11 @@ export default function MedicalProfileScreen() {
               <View style={styles.bannerIcon}>
                 <Ionicons name="lock-closed-outline" size={16} color={colors.logoBlue} />
               </View>
-              <Text style={styles.bannerText}>
-                {isAidantView
-                  ? `Informations médicales de ${personName ?? 'cette personne'}. Elles restent privées et ne sont visibles que par vous et ${personName ?? 'cette personne'}.`
-                  : 'Facultatif. Ces informations restent privées et ne sont pas partagées avec votre aidante.'}
-              </Text>
+            <Text style={styles.bannerText}>
+  {isAidantView
+    ? `Informations médicales de ${personName ?? 'cette personne'}. Elles sont visibles par ${personName ?? 'cette personne'} et ses aidants.`
+    : 'Facultatif. Ces informations sont visibles par vous et vos aidants.'}
+</Text>
             </View>
 
             {/* Maladies chroniques */}

@@ -1,6 +1,10 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useState } from 'react';
+
+import { useEffect, useState } from 'react';
+import { FREQUENCES, getHabitMoments, Moment, momentsDepuisHabitudes } from '../saisie_manuelle/mock';
+import { ApiError, creerTraitement,getSelectedPatient,listerTraitements } from '../../utils/api';
+import { getMedicalAvecRepli } from '@/db/sync';
 import {
   Alert,
   KeyboardAvoidingView,
@@ -18,8 +22,7 @@ import { detecterInteractions, Interaction } from './interactions';
 import { Button, DateTimeField, Input } from '../../components';
 import { colors, fontSize, radius, spacing } from '../../theme';
 import { formatTime } from '../../utils/datetime';
-import { FREQUENCES, getHabitMoments, Moment } from '../saisie_manuelle/mock';
-import { creerTraitement, modifierTraitement } from '../../utils/api';
+import { modifierTraitementAvecRepli ,avecRepli,lireTraitementsLocal} from '@/db/sync';
 import { momentDepuisLabel, ymd } from '../../utils/traitement';
 import { SelectField } from '../saisie_manuelle/SelectField';
 
@@ -89,6 +92,33 @@ export function ConfigurerPriseScreen() {
   const [instructions, setInstructions] = useState(params.instructions ?? '');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  useEffect(() => {
+  getMedicalAvecRepli(params.patientId)
+    .then((p) => {
+      const base = momentsDepuisHabitudes(p.habitudes);
+      setMoments((cur) => {
+        const perso = cur.filter((m) => m.id.startsWith('perso-') && !base.some((b) => b.time === m.time));
+        return [...base, ...perso];
+      });
+      // en modification, on recoche les heures du médicament
+      if (modeEdition) {
+        setSelectedIds(
+          rappelsInit.map((r) => base.find((m) => m.time === r.heure)?.id ?? `perso-${r.heure}`),
+        );
+      }
+    })
+    .catch(() => {});
+}, [params.patientId]);
+useEffect(() => {
+  if (!params.id) return;
+  (async () => {
+    const pid = params.patientId ?? (await getSelectedPatient())?.id;
+    if (!pid) return;
+    const liste = await avecRepli(() => listerTraitements(pid), () => lireTraitementsLocal(pid));
+    const f = liste.find((t) => t.id === params.id)?.frequence;
+    if (f && FREQUENCES.includes(f)) setFrequence(f);
+  })().catch(() => {});
+}, [params.id, params.patientId]);
 
   const interactions = detecterInteractions(
     { nom, dci },
@@ -151,14 +181,18 @@ export function ConfigurerPriseScreen() {
       };
 
       if (params.id) {
-        await modifierTraitement(params.id, payload);
+        await modifierTraitementAvecRepli(params.id, payload);
       } else {
         // patientId absent => creerTraitement prend le patient sélectionné sur le téléphone
         await creerTraitement({ patientId: params.patientId, ...payload });
       }
       router.replace('/ordonnances');
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Erreur inconnue');
+      setError(
+        e instanceof ApiError && e.code === 'RESEAU'
+          ? 'Connexion requise pour ajouter un traitement. Réessaie quand tu as du réseau.'
+          : e instanceof Error ? e.message : 'Erreur inconnue',
+      );
     } finally {
       setSaving(false);
     }

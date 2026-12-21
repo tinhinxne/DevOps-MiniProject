@@ -1,6 +1,9 @@
 import NetInfo from '@react-native-community/netinfo';
 import * as Crypto from 'expo-crypto';
 import type { SQLiteDatabase } from 'expo-sqlite';
+import { formatShortDate } from '@/utils/datetime';
+import { dosesDuJour, DELAI_GRACE_MIN } from '@/utils/rappels';
+import { viderRapports } from './rapportCache';
 
 import {
   ApiError,
@@ -8,13 +11,23 @@ import {
   getPatientsSuivis,
   getSelectedPatient,
   getSession,
+  listerMedecins,
   listerNotes,
   listerRendezVous,
   listerTraitements,
+  prochainRendezVous,
+   modifierTraitement,
+  supprimerTraitement,
+  cocherNote,
+  creerNote,
+  creerRendezVous,
+  supprimerNote,
+  listerOrdonnances,getMedical
 } from '@/utils/api';
-import type { NoteApi, RendezVousApi, TraitementApi } from '@/utils/api';
+
+import type { MedicalProfile,OrdonnanceApi,Medecin, NoteApi, RendezVousApi, TraitementApi } from '@/utils/api';
 import { enregistrerPrise, listerPrises } from '@/utils/prises';
-import type { HistoriquePrises, PriseServeur, StatutPrise } from '@/utils/prises';
+import type { HistoriquePrises, PriseBilan, PriseServeur, StatutPrise } from '@/utils/prises';
 
 import { openDb } from './database';
 
@@ -29,9 +42,7 @@ import { openDb } from './database';
 // =====================================================================
 
 const newId = () => Crypto.randomUUID();
-const JOURS_PASSES = 7; // fenêtre de prises recopiée en local
-
-// ---------------------------------------------------------------------
+const JOURS_PASSES = 29;// fenêtre de prises recopiée en localconst JOURS_PASSES = 30; // fenêtre de prises recopiée en local (= plus grande période du bilan)const JOURS_PASSES = 29; // + 2 jours devant = 31 jours, le max accepté par GET /prises. Couvre le bilan « 30 jours »// ---------------------------------------------------------------------
 //  1. Serveur -> SQLite
 // ---------------------------------------------------------------------
 
@@ -44,7 +55,13 @@ async function supprimerAbsents(db: SQLiteDatabase, table: string, patientId: st
 }
 
 type PatientLocal = { id: string; nom: string; prenom: string };
-
+async function idsEnAttente(db: SQLiteDatabase, entite: string): Promise<string[]> {
+  const rows = await db.getAllAsync<{ entite_id: string }>(
+    "SELECT DISTINCT entite_id FROM operation_sync WHERE entite = ? AND etat IN ('EN_ATTENTE','ERREUR')",
+    [entite],
+  );
+  return rows.map((r) => r.entite_id);
+}
 async function recopierPatient(
   db: SQLiteDatabase,
   p: PatientLocal,
@@ -55,9 +72,30 @@ async function recopierPatient(
      ON CONFLICT(id) DO UPDATE SET nom = excluded.nom, prenom = excluded.prenom`,
     [p.id, p.nom ?? '', p.prenom ?? ''],
   );
+    for (const o of data.ordonnances) {
+    let medecinId: string | null = null;
+    if (o.medecinNom) {
+      medecinId = `doc:${p.id}:${o.medecinNom.toLowerCase()}`;
+      await db.runAsync(
+        'INSERT INTO medecin (id, patient_id, nom) VALUES (?,?,?) ON CONFLICT(id) DO NOTHING',
+        [medecinId, p.id, o.medecinNom],
+      );
+    }
+    await db.runAsync(
+      `INSERT INTO ordonnance (id, patient_id, titre, note, medecin_id, date_emission, date_expiration)
+       VALUES (?,?,?,?,?,?,?)
+       ON CONFLICT(id) DO UPDATE SET titre = excluded.titre, note = excluded.note,
+         medecin_id = excluded.medecin_id, date_emission = excluded.date_emission,
+         date_expiration = excluded.date_expiration`,
+      [o.id, p.id, o.titre ?? null, o.note ?? null, medecinId, o.dateEmission, o.dateExpiration],
+    );
+  }
+  await supprimerAbsents(db, 'ordonnance', p.id, data.ordonnances.map((o) => o.id));
 
   // --- traitements + médicament + rappels ---
+ const traitementsBloques = new Set(await idsEnAttente(db, 'traitement'));
   for (const t of data.traitements) {
+    if (traitementsBloques.has(t.id)) continue;
     const medId = `med:${t.id}`; // copie locale en lecture seule du médicament
     await db.runAsync(
       `INSERT INTO medicament (id, nom_commercial, dosage) VALUES (?,?,?)
@@ -68,8 +106,8 @@ async function recopierPatient(
       `INSERT INTO traitement
          (id, patient_id, ordonnance_id, medicament_id, dosage, frequence, duree_jours,
           date_debut, instruction, quantite_par_prise, stock_restant, seuil_stock_faible)
-       VALUES (?,?,NULL,?,?,?,?,?,?,?,?,?)
-       ON CONFLICT(id) DO UPDATE SET
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?) 
+       ON CONFLICT(id) DO UPDATE SET ordonnance_id = excluded.ordonnance_id,
          medicament_id = excluded.medicament_id, dosage = excluded.dosage,
          frequence = excluded.frequence, duree_jours = excluded.duree_jours,
          date_debut = excluded.date_debut, instruction = excluded.instruction,
@@ -77,7 +115,7 @@ async function recopierPatient(
          stock_restant = excluded.stock_restant,
          seuil_stock_faible = excluded.seuil_stock_faible`,
       [
-        t.id, p.id, medId, t.dosage ?? null, t.frequence ?? null, t.dureeJours ?? null,
+        t.id, p.id, t.ordonnanceId, medId, t.dosage ?? null, t.frequence ?? null, t.dureeJours ?? null,
         t.dateDebut, t.instructions ?? null, t.quantite ?? 1, t.stockRestant ?? null,
         t.seuilStockFaible ?? 5,
       ],
@@ -90,13 +128,18 @@ async function recopierPatient(
       );
     }
   }
-  await supprimerAbsents(db, 'traitement', p.id, data.traitements.map((t) => t.id));
+   await supprimerAbsents(db, 'traitement', p.id, [
+    ...data.traitements.map((t) => t.id),
+    ...traitementsBloques,
+  ]);
   await db.runAsync(
     `DELETE FROM medicament WHERE id LIKE 'med:%' AND id NOT IN (SELECT medicament_id FROM traitement)`,
   );
 
-  // --- rendez-vous (+ médecin) ---
+  // --- rendez-vous (+ médecin) : on ne touche pas à ceux créés hors ligne et pas encore envoyés ---
+  const rdvBloques = new Set(await idsEnAttente(db, 'rendez_vous'));
   for (const r of data.rdvs) {
+    if (rdvBloques.has(r.id)) continue;
     let medecinId: string | null = null;
     if (r.medecin) {
       medecinId = `doc:${p.id}:${r.medecin.toLowerCase()}`;
@@ -120,11 +163,14 @@ async function recopierPatient(
       ],
     );
   }
-  await supprimerAbsents(db, 'rendez_vous', p.id, data.rdvs.map((r) => r.id));
+  await supprimerAbsents(db, 'rendez_vous', p.id, [...data.rdvs.map((r) => r.id), ...rdvBloques]);
 
   // --- notes ---
+    // --- notes (on ne touche pas à celles créées/modifiées/supprimées hors ligne et pas encore envoyées) ---
+  const notesBloquees = new Set(await idsEnAttente(db, 'note'));
   const rdvIds = new Set(data.rdvs.map((r) => r.id));
   for (const n of data.notes) {
+    if (notesBloquees.has(n.id)) continue; // évite d'écraser un « fait » local ou de ressusciter une note supprimée
     await db.runAsync(
       `INSERT INTO note (id, patient_id, rendez_vous_id, type, contenu, fait, date_creation)
        VALUES (?,?,?,?,?,?,?)
@@ -137,7 +183,7 @@ async function recopierPatient(
       ],
     );
   }
-  await supprimerAbsents(db, 'note', p.id, data.notes.map((n) => n.id));
+  await supprimerAbsents(db, 'note', p.id, [...data.notes.map((n) => n.id), ...notesBloquees]);
 
   // --- prises : on n'écrase JAMAIS une prise encore en attente d'envoi ---
   const enAttente = await db.getAllAsync<{ traitement_id: string; date_prevue: string }>(
@@ -146,7 +192,10 @@ async function recopierPatient(
       WHERE o.etat IN ('EN_ATTENTE','ERREUR')`,
   );
   const bloquees = new Set(enAttente.map((x) => `${x.traitement_id}|${x.date_prevue}`));
-  const traitementIds = new Set(data.traitements.map((t) => t.id));
+    const locaux = await db.getAllAsync<{ id: string }>(
+    'SELECT id FROM traitement WHERE patient_id = ?', [p.id],
+  );
+  const traitementIds = new Set(locaux.map((t) => t.id));
   for (const s of data.prises) {
     if (!traitementIds.has(s.traitementId)) continue;
     if (bloquees.has(`${s.traitementId}|${s.datePrevue}`)) continue;
@@ -170,6 +219,7 @@ type DonneesPatient = {
   rdvs: RendezVousApi[];
   notes: NoteApi[];
   prises: PriseServeur[];
+  ordonnances: OrdonnanceApi[];
 };
 let syncEnCours = false;
 
@@ -198,13 +248,20 @@ export async function syncAll(): Promise<void> {
 
   const charges: { p: PatientLocal & { lien?: string }; data: DonneesPatient }[] = [];
     for (const p of patients) {
-      const [traitements, rdvs, notes, prises] = await Promise.all([
+            const [traitements, rdvs, notes, prises, ordonnances] = await Promise.all([
         listerTraitements(p.id),
         listerRendezVous(p.id),
         listerNotes(p.id),
         listerPrises(p.id, depuis, jusqua).then((r) => r.prises),
+        listerOrdonnances(p.id),
       ]);
-      charges.push({ p, data: { traitements, rdvs, notes, prises } });
+      charges.push({ p, data: { traitements, rdvs, notes, prises, ordonnances } });
+     
+    }
+        const medicaux = new Map<string, MedicalProfile>();
+    for (const p of patients) {
+      const m = await getMedical(session.role === 'AIDANT' ? p.id : undefined).catch(() => null);
+      if (m) medicaux.set(p.id, m);
     }
 
     await db.withTransactionAsync(async () => {
@@ -216,6 +273,9 @@ export async function syncAll(): Promise<void> {
       );
       for (const { p, data } of charges) {
         await recopierPatient(db, p, data);
+                const med = medicaux.get(p.id);
+        if (med) await recopierMedical(db, p.id, med);
+        
         if (session.role === 'AIDANT') {
           await db.runAsync(
             `INSERT INTO accompagnement (utilisateur_id, patient_id, lien) VALUES (?,?,?)
@@ -225,7 +285,9 @@ export async function syncAll(): Promise<void> {
         }
       }
     });
+        console.log('SYNC OK, patients :', charges.length);
   } catch (e) {
+        console.log('SYNC ECHEC :', String(e));
     if (!(e instanceof ApiError && e.status === 0)) console.warn('syncAll:', e);
     // hors ligne : on garde simplement la copie locale
   } finally {
@@ -267,6 +329,26 @@ export async function lireTraitementsLocal(patientId: string): Promise<Traitemen
     });
   }
   return out;
+}
+export async function lireOrdonnancesLocal(patientId: string): Promise<OrdonnanceApi[]> {
+  const db = await openDb();
+  const rows = await db.getAllAsync<any>(
+    `SELECT o.*, m.nom AS medecin_nom FROM ordonnance o
+       LEFT JOIN medecin m ON m.id = o.medecin_id
+      WHERE o.patient_id = ? ORDER BY o.date_emission DESC`,
+    [patientId],
+  );
+  return rows.map((o) => ({
+    id: o.id,
+    patientId: o.patient_id,
+    dateEmission: o.date_emission,
+    dateExpiration: o.date_expiration,
+    photoUrl: `/ordonnances/${o.id}/photo`,
+    titre: o.titre,
+    note: o.note,
+    medecinId: o.medecin_id,
+    medecinNom: o.medecin_nom,
+  }));
 }
 
 export async function lireRendezVousLocal(patientId: string): Promise<RendezVousApi[]> {
@@ -341,34 +423,55 @@ export async function lirePrisesLocal(
       quantite: r.quantite_par_prise,
     })),
     derniereConfirmation: der?.d ?? null,
-  };
+  };  
 }
 
 export async function lireHistoriqueLocal(patientId: string, jours: number): Promise<HistoriquePrises> {
-  const db = await openDb();
-  const fin = new Date();
+  const traitements = await lireTraitementsLocal(patientId);
+  const maintenant = new Date();
   const debut = new Date();
   debut.setHours(0, 0, 0, 0);
   debut.setDate(debut.getDate() - jours + 1);
-  const rows = await db.getAllAsync<{ statut: string; n: number }>(
-    `SELECT p.statut, COUNT(*) AS n FROM prise p
+  const { prises } = await lirePrisesLocal(patientId, debut, maintenant);
+
+  const n: Record<StatutPrise, number> = { PRIS: 0, OUBLIE: 0, REPORTE: 0, EN_ATTENTE: 0 };
+  for (let i = 0; i < jours; i++) {
+    const jour = new Date(debut);
+    jour.setDate(jour.getDate() + i);
+    for (const dose of dosesDuJour(traitements, jour)) {
+      if (dose.date > maintenant) continue;
+      const p = prises.find(
+        (x) => x.traitementId === dose.traitementId && new Date(x.datePrevue).getTime() === dose.date.getTime(),
+      );
+      const retard = maintenant.getTime() - dose.date.getTime();
+      const statut =
+        p && p.statut !== 'EN_ATTENTE' ? p.statut
+        : retard >= DELAI_GRACE_MIN * 60000 ? 'OUBLIE' : 'EN_ATTENTE';
+      n[statut] += 1;
+    }
+  }
+  const prevues = n.PRIS + n.OUBLIE + n.REPORTE + n.EN_ATTENTE;
+  return {
+    jours,
+    prevues,
+    pris: n.PRIS,
+    oublie: n.OUBLIE,
+    reporte: n.REPORTE,
+    enAttente: n.EN_ATTENTE,
+    tauxObservance: prevues ? Math.round((n.PRIS / prevues) * 100) : null,
+  };
+}
+export async function lireBilanLocal(patientId: string, debut: Date, fin: Date): Promise<PriseBilan[]> {
+  const db = await openDb();
+  const rows = await db.getAllAsync<{ date_prevue: string; statut: StatutPrise; nom_commercial: string }>(
+    `SELECT p.date_prevue, p.statut, m.nom_commercial FROM prise p
        JOIN traitement t ON t.id = p.traitement_id
-      WHERE t.patient_id = ? AND p.date_prevue >= ? AND p.date_prevue <= ?
-      GROUP BY p.statut`,
+       JOIN medicament m ON m.id = t.medicament_id
+      WHERE t.patient_id = ? AND p.date_prevue >= ? AND p.date_prevue < ?
+      ORDER BY p.date_prevue`,
     [patientId, debut.toISOString(), fin.toISOString()],
   );
-  const n = (s: string) => rows.find((r) => r.statut === s)?.n ?? 0;
-  const pris = n('PRIS');
-  const oublie = n('OUBLIE');
-  const reporte = n('REPORTE');
-  const prevues = pris + oublie + reporte + n('EN_ATTENTE');
-  return {
-    prevues,
-    pris,
-    oublie,
-    reporte,
-    tauxObservance: prevues ? Math.round((pris / prevues) * 100) : 0,
-  } as HistoriquePrises;
+  return rows.map((r) => ({ datePrevue: r.date_prevue, statut: r.statut, nom: r.nom_commercial }));
 }
 
 /**
@@ -383,6 +486,92 @@ export async function avecRepli<T>(serveur: () => Promise<T>, local: () => Promi
     throw e;
   }
 }
+export const creerNoteAvecRepli = (b: Parameters<typeof creerNote>[0]) =>
+  avecRepli(() => creerNote(b), () => creerNoteLocale(b));
+export const cocherNoteAvecRepli = (id: string, fait: boolean) =>
+  avecRepli(() => cocherNote(id, fait), () => cocherNoteLocale(id, fait));
+export const supprimerNoteAvecRepli = (id: string) =>
+  avecRepli(() => supprimerNote(id), () => supprimerNoteLocale(id));
+async function idCourant(): Promise<string> {
+  const p = await getSelectedPatient();
+  if (!p) throw new Error('Aucun patient sélectionné');
+  return p.id;
+}
+
+export async function listerNotesAvecRepli(): Promise<NoteApi[]> {
+  const id = await idCourant();
+  return avecRepli(() => listerNotes(id), () => lireNotesLocal(id));
+}
+
+export async function listerRendezVousAvecRepli(): Promise<RendezVousApi[]> {
+  const id = await idCourant();
+  return avecRepli(() => listerRendezVous(id), () => lireRendezVousLocal(id));
+}
+
+export async function prochainRendezVousAvecRepli(): Promise<RendezVousApi | null> {
+  const id = await idCourant();
+  return avecRepli(
+    () => prochainRendezVous(id),
+    async () => {
+      const maintenant = Date.now();
+      const tous = await lireRendezVousLocal(id); // déjà triés par date
+      return tous.find((r) => new Date(r.dateRdv).getTime() > maintenant) ?? null;
+    },
+  );
+}
+
+async function lireMedecinsLocal(patientId: string): Promise<Medecin[]> {
+  const db = await openDb();
+  return db.getAllAsync<Medecin>(
+    'SELECT id, nom, specialite FROM medecin WHERE patient_id = ? ORDER BY nom',
+    [patientId],
+  );
+}
+
+export async function listerMedecinsAvecRepli(): Promise<Medecin[]> {
+  const id = await idCourant();
+  return avecRepli(() => listerMedecins(), () => lireMedecinsLocal(id));
+}
+
+const LIBELLES_RAPPEL = { MEME_JOUR: 'Le jour même', '1J': 'La veille', '2J': '2 jours avant' } as const;
+
+export async function creerRendezVousLocal(
+  b: Parameters<typeof creerRendezVous>[0],
+): Promise<RendezVousApi> {
+  const session = await getSession();
+  if (!session) throw new Error('Aucune session');
+  const patientId = b.patientId ?? (await idCourant());
+  const db = await openDb();
+  const id = newId();
+  const nom = b.medecin.trim();
+  const medecinId = `doc:${patientId}:${nom.toLowerCase()}`; // même convention que recopierPatient
+  const rappel = b.rappelJour && b.rappelHeure ? `${LIBELLES_RAPPEL[b.rappelJour]} à ${b.rappelHeure}` : null;
+
+  await db.withTransactionAsync(async () => {
+    await db.runAsync(
+      `INSERT INTO medecin (id, patient_id, nom, specialite) VALUES (?,?,?,?)
+       ON CONFLICT(id) DO NOTHING`,
+      [medecinId, patientId, nom, b.specialite ?? null],
+    );
+    await db.runAsync(
+      `INSERT INTO rendez_vous
+         (id, patient_id, medecin_id, date_rdv, lieu, rappel, rappel_jour, rappel_heure, rappel_le)
+       VALUES (?,?,?,?,?,?,?,?,?)`,
+      [id, patientId, medecinId, b.dateRdv, b.lieu ?? null, rappel,
+       b.rappelJour ?? null, b.rappelHeure ?? null, b.rappelLe ?? null],
+    );
+    await empiler(db, session.userId, 'rendez_vous', id, 'CREATE');
+  });
+  void pousserEnAttente();
+  return {
+    id, patientId, dateRdv: b.dateRdv, medecin: nom, specialite: b.specialite ?? null,
+    rappel, rappelJour: b.rappelJour ?? null, rappelHeure: b.rappelHeure ?? null,
+    rappelLe: b.rappelLe ?? null, lieu: b.lieu ?? null,
+  };
+}
+
+export const creerRendezVousAvecRepli = (b: Parameters<typeof creerRendezVous>[0]) =>
+  avecRepli(() => creerRendezVous(b), () => creerRendezVousLocal(b));
 
 // ---------------------------------------------------------------------
 //  3. SQLite -> serveur : file operation_sync (prises)
@@ -434,8 +623,232 @@ export async function enregistrerPriseLocale(b: {
   });
   await pousserEnAttente();
 }
+type OperationType = 'CREATE' | 'UPDATE' | 'DELETE';
+
+/** Ajoute une opération à la file en la fusionnant avec celles déjà en attente pour la même ligne. */
+async function empiler(db: SQLiteDatabase, userId: string, entite: string, id: string, operation: OperationType) {
+  const enAttente = await db.getAllAsync<{ operation: string }>(
+    "SELECT operation FROM operation_sync WHERE entite = ? AND entite_id = ? AND etat = 'EN_ATTENTE'",
+    [entite, id],
+  );
+  if (operation === 'UPDATE' && enAttente.length) return; // l'état local sera lu au moment de l'envoi
+  if (operation === 'DELETE') {
+    await db.runAsync(
+      "DELETE FROM operation_sync WHERE entite = ? AND entite_id = ? AND etat <> 'ENVOYE'",
+      [entite, id],
+    );
+    if (enAttente.some((o) => o.operation === 'CREATE')) return; // jamais arrivée au serveur : rien à supprimer
+  }
+  await db.runAsync(
+    `INSERT INTO operation_sync (id, utilisateur_id, entite, entite_id, operation, etat)
+     VALUES (?,?,?,?,?,'EN_ATTENTE')`,
+    [newId(), userId, entite, id, operation],
+  );
+}
+
+export async function creerNoteLocale(b: {
+  type: 'QUESTION' | 'MEMO';
+  contenu: string;
+  rendezVousId?: string;
+  patientId?: string;
+}): Promise<NoteApi> {
+  const session = await getSession();
+  if (!session) throw new Error('Aucune session');
+  const patientId = b.patientId ?? (await getSelectedPatient())?.id;
+  if (!patientId) throw new Error('Aucun patient sélectionné');
+  const db = await openDb();
+  const id = newId();
+  const dateCreation = new Date().toISOString();
+  const rdv = b.rendezVousId
+    ? await db.getFirstAsync<{ id: string }>('SELECT id FROM rendez_vous WHERE id = ?', [b.rendezVousId])
+    : null;
+  await db.withTransactionAsync(async () => {
+    await db.runAsync(
+      `INSERT INTO note (id, patient_id, rendez_vous_id, type, contenu, fait, date_creation)
+       VALUES (?,?,?,?,?,0,?)`,
+      [id, patientId, rdv?.id ?? null, b.type, b.contenu, dateCreation],
+    );
+    await empiler(db, session.userId, 'note', id, 'CREATE');
+  });
+  void pousserEnAttente();
+  return { id, patientId, rendezVousId: rdv?.id ?? null, type: b.type, contenu: b.contenu, fait: false, dateCreation };
+}
+
+export async function cocherNoteLocale(id: string, fait: boolean): Promise<NoteApi> {
+  const session = await getSession();
+  if (!session) throw new Error('Aucune session');
+  const db = await openDb();
+  await db.withTransactionAsync(async () => {
+    await db.runAsync('UPDATE note SET fait = ? WHERE id = ?', [fait ? 1 : 0, id]);
+    await empiler(db, session.userId, 'note', id, 'UPDATE');
+  });
+  void pousserEnAttente();
+  const n = (await db.getFirstAsync<any>('SELECT * FROM note WHERE id = ?', [id]))!;
+  return {
+    id: n.id, patientId: n.patient_id, rendezVousId: n.rendez_vous_id, type: n.type,
+    contenu: n.contenu, fait: n.fait === 1, dateCreation: n.date_creation,
+  };
+}
+
+export async function supprimerNoteLocale(id: string): Promise<void> {
+  const session = await getSession();
+  if (!session) throw new Error('Aucune session');
+  const db = await openDb();
+  await db.withTransactionAsync(async () => {
+    await db.runAsync('DELETE FROM note WHERE id = ?', [id]);
+    await empiler(db, session.userId, 'note', id, 'DELETE');
+  });
+  void pousserEnAttente();
+}
+export async function modifierTraitementLocal(id: string, b: Record<string, any>): Promise<void> {
+  const session = await getSession();
+  if (!session) throw new Error('Aucune session');
+  const db = await openDb();
+  const actuel = await db.getFirstAsync<any>('SELECT * FROM traitement WHERE id = ?', [id]);
+  if (!actuel) throw new Error('Traitement introuvable');
+
+  // mêmes règles que PATCH /traitements/:id : champ absent = inchangé, texte vide = NULL
+  const texte = (v: unknown, ancien: string | null) =>
+    v === undefined ? ancien : String(v ?? '').trim() || null;
+  const stock =
+    b.stockRestant === undefined ? actuel.stock_restant
+    : b.stockRestant === null || b.stockRestant === '' ? null
+    : Number(b.stockRestant);
+  const dateDebut = b.dateDebut !== undefined ? String(b.dateDebut).slice(0, 10) : actuel.date_debut;
+
+  await db.withTransactionAsync(async () => {
+    await db.runAsync(
+      `UPDATE traitement SET dosage = ?, frequence = ?, duree_jours = ?, date_debut = ?,
+              instruction = ?, quantite_par_prise = ?, stock_restant = ? WHERE id = ?`,
+      [
+        texte(b.dosage, actuel.dosage),
+        texte(b.frequence, actuel.frequence),
+        b.dureeJours !== undefined ? Number(b.dureeJours) : actuel.duree_jours,
+        dateDebut,
+        texte(b.instructions, actuel.instruction),
+        b.quantite !== undefined ? Number(b.quantite) : actuel.quantite_par_prise,
+        stock,
+        id,
+      ],
+    );
+    if (Array.isArray(b.rappels)) {
+      await db.runAsync('DELETE FROM rappel WHERE traitement_id = ?', [id]);
+      for (const r of b.rappels) {
+        await db.runAsync('INSERT INTO rappel (id, traitement_id, moment, heure) VALUES (?,?,?,?)', [
+          newId(), id, r.moment, r.heure,
+        ]);
+      }
+    }
+    await empiler(db, session.userId, 'traitement', id, 'UPDATE');
+  });
+  void pousserEnAttente();
+}
+
+export async function supprimerTraitementLocal(id: string): Promise<void> {
+  const session = await getSession();
+  if (!session) throw new Error('Aucune session');
+  const db = await openDb();
+  await db.withTransactionAsync(async () => {
+    await db.runAsync('DELETE FROM traitement WHERE id = ?', [id]); // cascade : rappels et prises
+    await empiler(db, session.userId, 'traitement', id, 'DELETE');
+  });
+  void pousserEnAttente();
+}
+
+export const modifierTraitementAvecRepli = (id: string, b: Record<string, any>) =>
+  avecRepli(() => modifierTraitement(id, b), () => modifierTraitementLocal(id, b));
+export const supprimerTraitementAvecRepli = (id: string) =>
+  avecRepli(() => supprimerTraitement(id), () => supprimerTraitementLocal(id));
 
 let pushEnCours = false;
+
+/** Envoie au serveur les opérations EN_ATTENTE, dans l'ordre. S'arrête au premier échec réseau. */
+type OpEnFile = { id: string; entite: string; entite_id: string; operation: OperationType };
+
+/** Envoie UNE opération. Lève ApiError en cas d'échec (le tri réseau / refus se fait dans l'appelant). */
+async function envoyer(db: SQLiteDatabase, op: OpEnFile): Promise<void> {
+  if (op.entite === 'prise') {
+    const p = await db.getFirstAsync<{
+      traitement_id: string; date_prevue: string; statut: StatutPrise;
+      date_confirmation: string | null; reporte_jusqua: string | null;
+    }>('SELECT * FROM prise WHERE id = ?', [op.entite_id]);
+    if (!p) return; // supprimée entre-temps : rien à envoyer
+    await enregistrerPrise({
+      traitementId: p.traitement_id,
+      datePrevue: p.date_prevue,
+      statut: p.statut,
+      confirmeLe: p.date_confirmation ?? undefined,
+      reporteJusqua: p.reporte_jusqua ?? undefined,
+    });
+    return;
+  }
+
+  if (op.entite === 'note') {
+    if (op.operation === 'DELETE') {
+      try {
+        await supprimerNote(op.entite_id);
+      } catch (e) {
+        if (!(e instanceof ApiError && e.status === 404)) throw e; // 404 = déjà supprimée
+      }
+      return;
+    }
+    const n = await db.getFirstAsync<any>('SELECT * FROM note WHERE id = ?', [op.entite_id]);
+    if (!n) return;
+    if (op.operation === 'CREATE') {
+      await creerNote({
+        id: n.id, patientId: n.patient_id, type: n.type, contenu: n.contenu,
+        rendezVousId: n.rendez_vous_id ?? undefined,
+      });
+      if (n.fait === 1) await cocherNote(n.id, true);
+    } else {
+      await cocherNote(n.id, n.fait === 1);
+    }
+    return;
+  }
+    if (op.entite === 'traitement') {
+    if (op.operation === 'DELETE') {
+      try {
+        await supprimerTraitement(op.entite_id);
+      } catch (e) {
+        if (!(e instanceof ApiError && e.status === 404)) throw e; // 404 = déjà supprimé
+      }
+      return;
+    }
+    const t = await db.getFirstAsync<any>('SELECT * FROM traitement WHERE id = ?', [op.entite_id]);
+    if (!t) return;
+    const rappels = await db.getAllAsync<{ moment: string; heure: string }>(
+      'SELECT moment, heure FROM rappel WHERE traitement_id = ? ORDER BY heure',
+      [t.id],
+    );
+    await modifierTraitement(t.id, {
+      dosage: t.dosage,
+      frequence: t.frequence,
+      dureeJours: t.duree_jours,
+      dateDebut: t.date_debut,
+      instructions: t.instruction,
+      quantite: t.quantite_par_prise,
+      stockRestant: t.stock_restant,
+      rappels,
+    });
+    return;
+  }
+    if (op.entite === 'rendez_vous') {
+    const r = await db.getFirstAsync<any>(
+      `SELECT r.*, m.nom, m.specialite FROM rendez_vous r
+         LEFT JOIN medecin m ON m.id = r.medecin_id WHERE r.id = ?`,
+      [op.entite_id],
+    );
+    if (!r) return;
+    await creerRendezVous({
+      id: r.id, patientId: r.patient_id, dateRdv: r.date_rdv, medecin: r.nom,
+      specialite: r.specialite ?? undefined, lieu: r.lieu ?? undefined,
+      rappelJour: r.rappel_jour ?? undefined, rappelHeure: r.rappel_heure ?? undefined,
+      rappelLe: r.rappel_le ?? undefined,
+    });
+    return;
+  }
+  throw new ApiError('Entité non gérée', 400); // → marquée ERREUR par l'appelant
+}
 
 /** Envoie au serveur les opérations EN_ATTENTE, dans l'ordre. S'arrête au premier échec réseau. */
 export async function pousserEnAttente(): Promise<void> {
@@ -443,38 +856,20 @@ export async function pousserEnAttente(): Promise<void> {
   pushEnCours = true;
   try {
     const db = await openDb();
-    const ops = await db.getAllAsync<{ id: string; entite: string; entite_id: string }>(
-      "SELECT id, entite, entite_id FROM operation_sync WHERE etat = 'EN_ATTENTE' ORDER BY rowid",
+    const ops = await db.getAllAsync<OpEnFile>(
+      "SELECT id, entite, entite_id, operation FROM operation_sync WHERE etat = 'EN_ATTENTE' ORDER BY rowid",
     );
     for (const op of ops) {
       const marquer = (etat: 'ENVOYE' | 'ERREUR') =>
         db.runAsync('UPDATE operation_sync SET etat = ? WHERE id = ?', [etat, op.id]);
-
-      if (op.entite !== 'prise') {
-        await marquer('ERREUR'); // entité pas encore gérée
-        continue;
-      }
-      const p = await db.getFirstAsync<{
-        traitement_id: string; date_prevue: string; statut: StatutPrise;
-        date_confirmation: string | null; reporte_jusqua: string | null;
-      }>('SELECT * FROM prise WHERE id = ?', [op.entite_id]);
-      if (!p) {
-        await marquer('ENVOYE'); // prise supprimée entre-temps : rien à envoyer
-        continue;
-      }
       try {
-        await enregistrerPrise({
-          traitementId: p.traitement_id,
-          datePrevue: p.date_prevue,
-          statut: p.statut,
-          confirmeLe: p.date_confirmation ?? undefined,
-          reporteJusqua: p.reporte_jusqua ?? undefined,
-        });
+        await envoyer(db, op);
         await marquer('ENVOYE');
       } catch (e) {
         if (e instanceof ApiError && e.status === 0) break; // hors ligne : on réessaiera
+        if (e instanceof ApiError && [401, 408, 429].includes(e.status)) break; // session expirée / temporaire : on réessaiera
         if (e instanceof ApiError && e.status >= 400 && e.status < 500) {
-          await marquer('ERREUR'); // refus définitif (traitement supprimé, droits…)
+          await marquer('ERREUR'); // refus définitif (supprimé, droits, id déjà pris…)
           continue;
         }
         break; // erreur serveur 5xx : on réessaiera plus tard
@@ -483,7 +878,112 @@ export async function pousserEnAttente(): Promise<void> {
     await db.runAsync("DELETE FROM operation_sync WHERE etat = 'ENVOYE'");
   } finally {
     pushEnCours = false;
+    notifierSync();
   }
+}
+// ---------------------------------------------------------------------
+//  3 bis. Opérations en ERREUR : lister, réessayer, abandonner
+// ---------------------------------------------------------------------
+
+const ecouteursSync = new Set<() => void>();
+
+/** Appelle cb à chaque changement de la file (envoi, abandon…). Renvoie la fonction de désabonnement. */
+export function surChangementSync(cb: () => void): () => void {
+  ecouteursSync.add(cb);
+  return () => {
+    ecouteursSync.delete(cb);
+  };
+}
+function notifierSync() {
+  ecouteursSync.forEach((cb) => cb());
+}
+
+export type OperationErreur = { id: string; libelle: string };
+
+/** Phrase lisible pour une opération (la ligne locale peut avoir disparu : on s'adapte). */
+async function decrire(db: SQLiteDatabase, op: OpEnFile): Promise<string> {
+  const verbe =
+    op.operation === 'CREATE' ? 'Création' : op.operation === 'DELETE' ? 'Suppression' : 'Modification';
+
+  if (op.entite === 'note') {
+    const n = await db.getFirstAsync<{ contenu: string }>(
+      'SELECT contenu FROM note WHERE id = ?',
+      [op.entite_id],
+    );
+    return n ? `${verbe} d'une note : « ${n.contenu.slice(0, 40)} »` : `${verbe} d'une note`;
+  }
+  if (op.entite === 'rendez_vous') {
+    const r = await db.getFirstAsync<{ date_rdv: string; nom: string | null }>(
+      `SELECT r.date_rdv, m.nom FROM rendez_vous r
+         LEFT JOIN medecin m ON m.id = r.medecin_id WHERE r.id = ?`,
+      [op.entite_id],
+    );
+    return r
+      ? `${verbe} du rendez-vous du ${formatShortDate(new Date(r.date_rdv))}${r.nom ? ` chez ${r.nom}` : ''}`
+      : `${verbe} d'un rendez-vous`;
+  }
+  if (op.entite === 'prise') {
+    const p = await db.getFirstAsync<{ date_prevue: string; nom_commercial: string }>(
+      `SELECT p.date_prevue, m.nom_commercial FROM prise p
+         JOIN traitement t ON t.id = p.traitement_id
+         JOIN medicament m ON m.id = t.medicament_id WHERE p.id = ?`,
+      [op.entite_id],
+    );
+    
+    return p
+      ? `Prise de ${p.nom_commercial} du ${formatShortDate(new Date(p.date_prevue))}`
+      : 'Une prise de médicament';
+  }
+    if (op.entite === 'traitement') {
+    const t = await db.getFirstAsync<{ nom_commercial: string }>(
+      `SELECT m.nom_commercial FROM traitement t
+         JOIN medicament m ON m.id = t.medicament_id WHERE t.id = ?`,
+      [op.entite_id],
+    );
+    return t ? `${verbe} du traitement ${t.nom_commercial}` : `${verbe} d'un traitement`;
+  }
+  return `${verbe} (${op.entite})`;
+}
+
+export async function listerOperationsErreur(): Promise<OperationErreur[]> {
+  const db = await openDb();
+  const ops = await db.getAllAsync<OpEnFile>(
+    "SELECT id, entite, entite_id, operation FROM operation_sync WHERE etat = 'ERREUR' ORDER BY rowid",
+  );
+  const out: OperationErreur[] = [];
+  for (const op of ops) out.push({ id: op.id, libelle: await decrire(db, op) });
+  return out;
+}
+
+/** Remet toutes les opérations en ERREUR dans la file et tente l'envoi tout de suite. */
+export async function reessayerErreurs(): Promise<void> {
+  const db = await openDb();
+  await db.runAsync("UPDATE operation_sync SET etat = 'EN_ATTENTE' WHERE etat = 'ERREUR'");
+  notifierSync();
+  await pousserEnAttente();
+}
+
+/**
+ * Abandonne une opération refusée par le serveur.
+ *  - CREATE : la ligne n'a jamais existé côté serveur -> on la supprime aussi en local.
+ *  - UPDATE / DELETE : on retire juste l'opération ; syncAll() recopie l'état du serveur.
+ */
+export async function abandonnerOperation(opId: string): Promise<void> {
+  const db = await openDb();
+  const op = await db.getFirstAsync<OpEnFile>(
+    "SELECT id, entite, entite_id, operation FROM operation_sync WHERE id = ? AND etat = 'ERREUR'",
+    [opId],
+  );
+  if (!op) return;
+  const tables: Record<string, string> = { note: 'note', rendez_vous: 'rendez_vous', prise: 'prise' };
+  await db.withTransactionAsync(async () => {
+    if (op.operation === 'CREATE' && tables[op.entite]) {
+      await db.runAsync(`DELETE FROM ${tables[op.entite]} WHERE id = ?`, [op.entite_id]);
+    }
+    await db.runAsync('DELETE FROM operation_sync WHERE id = ?', [op.id]);
+  });
+  notifierSync();
+  void syncAll(); // recopie l'état du serveur (restaure la note cochée, le rdv supprimé…)
 }
 
 // ---------------------------------------------------------------------
@@ -512,4 +1012,51 @@ export async function viderBaseLocale(): Promise<void> {
     await db.runAsync('DELETE FROM patient');     // cascade : traitements, rappels, prises, rdv, notes, médecins
     await db.runAsync('DELETE FROM medicament');
   });
+  await viderRapports();
+}
+async function recopierMedical(db: SQLiteDatabase, id: string, m: MedicalProfile) {
+  await db.runAsync(
+    'UPDATE patient SET nom = ?, prenom = ?, maladies_chroniques = ?, allergies = ? WHERE id = ?',
+    [m.person.nom ?? '', m.person.prenom ?? '', m.maladies_chroniques, m.allergies, id],
+  );
+  const h = m.habitudes;
+  await db.runAsync(
+    `INSERT OR REPLACE INTO habitudes_repas (patient_id, reveil, petit_dejeuner, dejeuner, diner, coucher)
+     VALUES (?,?,?,?,?,?)`,
+    [id, h.reveil, h.petit_dejeuner, h.dejeuner, h.diner, h.coucher],
+  );
+  for (const d of m.medecins) {
+    await db.runAsync(
+      `INSERT INTO medecin (id, patient_id, nom, specialite) VALUES (?,?,?,?)
+       ON CONFLICT(id) DO UPDATE SET specialite = excluded.specialite`,
+      [`doc:${id}:${d.nom.toLowerCase()}`, id, d.nom, d.specialite],
+    );
+  }
+}
+
+async function lireMedicalLocal(id: string): Promise<MedicalProfile> {
+  const db = await openDb();
+  const p = await db.getFirstAsync<any>('SELECT * FROM patient WHERE id = ?', [id]);
+  if (!p) throw new Error('Profil pas encore synchronisé');
+  const h = await db.getFirstAsync<any>('SELECT * FROM habitudes_repas WHERE patient_id = ?', [id]);
+  return {
+    person: { prenom: p.prenom, nom: p.nom },
+    maladies_chroniques: p.maladies_chroniques,
+    allergies: p.allergies,
+    habitudes: {
+      reveil: h?.reveil ?? null,
+      petit_dejeuner: h?.petit_dejeuner ?? null,
+      dejeuner: h?.dejeuner ?? null,
+      diner: h?.diner ?? null,
+      coucher: h?.coucher ?? null,
+    },
+    medecins: await lireMedecinsLocal(id),
+  };
+}
+
+// Aidant : la personne demandée ou sélectionnée. Patient : toujours son propre profil.
+export async function getMedicalAvecRepli(personId?: string): Promise<MedicalProfile> {
+  const aidant = (await getSession())?.role === 'AIDANT';
+  const id = aidant ? (personId ?? (await idCourant())) : undefined;
+  return avecRepli(() => getMedical(id), async () => lireMedicalLocal(id ?? (await idCourant())));
 }

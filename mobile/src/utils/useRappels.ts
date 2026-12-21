@@ -140,7 +140,7 @@ const t = await avecRepli(
             ? { reporteJusqua: (reporteJusqua ?? new Date(Date.now() + delai * 60000)).toISOString() }
             : {}),
         });
-        await enregistrerPriseLocale
+        await chargerPrisesLocales();
       } catch (e) {
         console.log('Synchronisation de la prise impossible', e);
       }

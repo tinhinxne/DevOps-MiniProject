@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Platform,
@@ -14,16 +14,11 @@ import { Button, DateTimeField, Input } from '../../components';
 import { colors, fontSize, radius, spacing } from '../../theme';
 import { formatTime } from '../../utils/datetime';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import {
-  
-  FORMES,
-  FREQUENCES,
-  getHabitMoments,
-  Moment,
-} from './mock';
 import { SelectField } from './SelectField';
-import { creerTraitement } from '../../utils/api';
+import { FORMES, FREQUENCES, getHabitMoments, Moment, momentsDepuisHabitudes } from './mock';
+import { creerTraitement, ApiError } from '../../utils/api';
 import { momentDepuisLabel, ymd } from '../../utils/traitement';
+import { getMedicalAvecRepli } from '@/db/sync';
 
 const DEFAULT_CUSTOM_TIME = new Date(2000, 0, 1, 15, 30);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -46,6 +41,18 @@ export function SaisieManuelleScreen() {
   const [boites, setBoites] = useState('1');
 const [parBoite, setParBoite] = useState('');
   const [error, setError] = useState('');
+  useEffect(() => {
+  getMedicalAvecRepli(patientId)
+    .then((p) => {
+      const base = momentsDepuisHabitudes(p.habitudes);
+      // on garde les heures personnalisées déjà ajoutées
+      setMoments((cur) => [
+        ...base,
+        ...cur.filter((m) => m.id.startsWith('perso-') && !base.some((b) => b.time === m.time)),
+      ]);
+    })
+    .catch(() => {}); // hors ligne : heures par défaut
+}, [patientId]);
 
  const unit = forme.length > 14 ? 'unité' : forme.toLowerCase();
   const quantityLabel = `${quantity} ${unit}${quantity > 1 && !unit.endsWith('s') ? 's' : ''}`;
@@ -101,7 +108,11 @@ const stockRestant = unites > 0 ? (parseInt(boites, 10) || 1) * unites : undefin
       });
       router.replace('/ordonnances');
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Erreur inconnue');
+      setError(
+       e instanceof ApiError && e.code === 'RESEAU'
+          ? 'Connexion requise pour ajouter un traitement. Réessaie quand tu as du réseau.'
+          : e instanceof Error ? e.message : 'Erreur inconnue',
+      );
     } finally {
       setSaving(false);
     }

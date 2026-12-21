@@ -26,12 +26,14 @@ import { colors, fontSize, radius, spacing } from '@/theme';
 import {
   creerMedecin,
   creerOrdonnance,
+  getSelectedPatient,
   listerMedecins,
   listerOrdonnances,
   listerTraitements,
   renouvelerOrdonnance,
 } from '@/utils/api';
 import type { Medecin, TraitementApi } from '@/utils/api';
+import { avecRepli, lireTraitementsLocal ,lireOrdonnancesLocal} from '@/db/sync';
 import { ymd } from '@/utils/traitement';
 
 import { Medicament, Ordonnance } from './mock';
@@ -121,6 +123,7 @@ export function TraitementsScreen() {
   const [recherche, setRecherche] = useState('');
   const [liste, setListe] = useState<Ordonnance[]>([]);
   const [erreur, setErreur] = useState<string | null>(null);
+  const [horsLigne, setHorsLigne] = useState(false);
   const [medicaments, setMedicaments] = useState<Medicament[]>([]);
   const [envoi, setEnvoi] = useState(false);
   const [photoOuverte, setPhotoOuverte] = useState(false);
@@ -155,8 +158,19 @@ const maj = (p: Partial<Reglages>) => {
       setErreur(null);
       const token = await SecureStore.getItemAsync('token');
       photoHeaders = { Authorization: `Bearer ${token ?? ''}` };
-      const data = await listerOrdonnances();
+          const courant = await getSelectedPatient();
+      if (!courant) throw new Error('Aucun patient sélectionné.');
+      let coupe = false;
+      const data = await avecRepli(
+        () => listerOrdonnances(courant.id),
+        () => {
+          coupe = true;
+          return lireOrdonnancesLocal(courant.id);
+        },
+      );
+      setHorsLigne(coupe);
      // dans charger(), remplace setListe(data.map(...)) par :
+       if (data) {
 setListe((prev) =>
   data.map((o): Ordonnance => {
     const expireLe = fr(o.dateExpiration);
@@ -177,7 +191,13 @@ setListe((prev) =>
     };
   }),
 );
-      const trait = await listerTraitements();
+}
+       const pat = await getSelectedPatient();
+      if (!pat) throw new Error('Aucun patient sélectionné.');
+      const trait = await avecRepli(
+        () => listerTraitements(pat.id),
+        () => lireTraitementsLocal(pat.id),
+      )
       setMedicaments(trait.map(versMedicament));
      
 planifierRappels(trait);   // <- ajoute
@@ -206,6 +226,7 @@ planifierRappels(trait);   // <- ajoute
   );
 
   const origine = (ordonnanceId: string) => {
+    if (horsLigne && liste.length === 0) return 'Origine indisponible hors ligne';
     const o = liste.find((x) => x.id === ordonnanceId);
     return o ? `Ordonnance : ${o.titre || `du ${o.delivreeLe}`}` : 'Saisie manuelle';
   };
