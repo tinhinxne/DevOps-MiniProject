@@ -23,7 +23,7 @@ import {
   type HabitudesRepas,
   type Medecin,
 } from '@/utils/api';
-import { getMedicalAvecRepli } from '@/db/sync';
+import { getMedicalAvecRepli, saveMedicalAvecRepli, addMedecinAvecRepli, removeMedecinAvecRepli } from '@/db/sync';
 
 import { colors, spacing } from '@/theme';
 
@@ -206,7 +206,7 @@ export default function MedicalProfileScreen() {
 
     setDocBusy(true);
     try {
-      const d = await addMedecin(docName.trim(), docSpec.trim(), personId);
+      const d = await addMedecinAvecRepli(docName.trim(), docSpec.trim(), personId);
       setDoctors((prev) => [...prev, d]);
       setDocName('');
       setDocSpec('');
@@ -218,10 +218,10 @@ export default function MedicalProfileScreen() {
     }
   };
 
-  const removeDoctor = async (id: string) => {
+   const removeDoctor = async (doc: Medecin) => {
     try {
-      await removeMedecin(id, personId);
-      setDoctors((prev) => prev.filter((d) => d.id !== id));
+      await removeMedecinAvecRepli(doc, personId);
+      setDoctors((prev) => prev.filter((d) => d.id !== doc.id));
     } catch (e) {
       notify('Erreur', errMessage(e, 'Suppression impossible.'));
     }
@@ -253,7 +253,7 @@ export default function MedicalProfileScreen() {
 
     setSaving(true);
     try {
-      await saveMedical(
+      await saveMedicalAvecRepli(
         {
           maladies_chroniques: buildMaladies(selected, other),
           allergies: allergies.trim() || null,
@@ -382,7 +382,7 @@ export default function MedicalProfileScreen() {
                   </View>
                   <Pressable
                     hitSlop={8}
-                    onPress={() => removeDoctor(d.id)}
+                    onPress={() => removeDoctor(d)}
                     accessibilityLabel="Supprimer ce médecin">
                     <Ionicons name="trash-outline" size={18} color="#DC2626" />
                   </Pressable>

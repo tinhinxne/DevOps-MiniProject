@@ -3,8 +3,8 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 
 import { useEffect, useState } from 'react';
 import { FREQUENCES, getHabitMoments, Moment, momentsDepuisHabitudes } from '../saisie_manuelle/mock';
-import { ApiError, creerTraitement,getSelectedPatient,listerTraitements } from '../../utils/api';
-import { getMedicalAvecRepli } from '@/db/sync';
+import { ApiError,getSelectedPatient,listerTraitements } from '../../utils/api';
+import { getMedicalAvecRepli ,creerTraitementAvecRepli} from '@/db/sync';
 import {
   Alert,
   KeyboardAvoidingView,
@@ -184,9 +184,9 @@ useEffect(() => {
         await modifierTraitementAvecRepli(params.id, payload);
       } else {
         // patientId absent => creerTraitement prend le patient sélectionné sur le téléphone
-        await creerTraitement({ patientId: params.patientId, ...payload });
+        await creerTraitementAvecRepli({ patientId: params.patientId, ...payload });
       }
-      router.replace('/ordonnances');
+      router.replace({ pathname: '/ordonnances', params: { onglet: 'medicaments' } } as any);
     } catch (e) {
       setError(
         e instanceof ApiError && e.code === 'RESEAU'

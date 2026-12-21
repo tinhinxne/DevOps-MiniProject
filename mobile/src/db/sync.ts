@@ -2,9 +2,9 @@ import NetInfo from '@react-native-community/netinfo';
 import * as Crypto from 'expo-crypto';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { formatShortDate } from '@/utils/datetime';
-import { dosesDuJour, DELAI_GRACE_MIN } from '@/utils/rappels';
+import { dosesDuJour, DELAI_GRACE_MIN,planifierRappels} from '@/utils/rappels';
 import { viderRapports } from './rapportCache';
-import { viderPhotos } from './photoCache';
+import { viderPhotos,garderPhotoEnAttente, lirePhotoEnAttente, supprimerPhotoEnAttente } from './photoCache';
 
 import {
   ApiError,
@@ -23,10 +23,11 @@ import {
   creerNote,
   creerRendezVous,
   supprimerNote,
-  listerOrdonnances,getMedical
+  listerOrdonnances,getMedical,
+  creerTraitement,addMedecin, removeMedecin, saveMedical,creerOrdonnance
 } from '@/utils/api';
 
-import type { Patient, MedicalProfile,OrdonnanceApi,Medecin, NoteApi, RendezVousApi, TraitementApi } from '@/utils/api';
+import type { Patient, MedicalProfile,OrdonnanceApi,Medecin, NoteApi, RendezVousApi, TraitementApi,MedicalUpdate } from '@/utils/api';
 import { enregistrerPrise, listerPrises } from '@/utils/prises';
 import type { HistoriquePrises, PriseBilan, PriseServeur, StatutPrise } from '@/utils/prises';
 
@@ -91,7 +92,10 @@ async function recopierPatient(
       [o.id, p.id, o.titre ?? null, o.note ?? null, medecinId, o.dateEmission, o.dateExpiration],
     );
   }
-  await supprimerAbsents(db, 'ordonnance', p.id, data.ordonnances.map((o) => o.id));
+  await supprimerAbsents(db, 'ordonnance', p.id, [
+    ...data.ordonnances.map((o) => o.id),
+    ...(await idsEnAttente(db, 'ordonnance')),
+  ]);
 
   // --- traitements + médicament + rappels ---
  const traitementsBloques = new Set(await idsEnAttente(db, 'traitement'));
@@ -774,10 +778,69 @@ export async function supprimerTraitementLocal(id: string): Promise<void> {
   void pousserEnAttente();
 }
 
-export const modifierTraitementAvecRepli = (id: string, b: Record<string, any>) =>
-  avecRepli(() => modifierTraitement(id, b), () => modifierTraitementLocal(id, b));
-export const supprimerTraitementAvecRepli = (id: string) =>
-  avecRepli(() => supprimerTraitement(id), () => supprimerTraitementLocal(id));
+export async function creerTraitementLocal(b: Record<string, any>): Promise<void> {
+  const session = await getSession();
+  if (!session) throw new Error('Aucune session');
+  const db = await openDb();
+  const medId = `med:${b.id}`;
+
+  await db.withTransactionAsync(async () => {
+    const ordo = b.ordonnanceId
+      ? await db.getFirstAsync<{ id: string }>('SELECT id FROM ordonnance WHERE id = ?', [b.ordonnanceId])
+      : null;
+    await db.runAsync(
+      'INSERT INTO medicament (id, nom_commercial, dci, dosage, forme) VALUES (?,?,?,?,?)',
+      [medId, b.nom, b.dci ?? null, b.dosage ?? null, b.forme ?? null],
+    );
+    await db.runAsync(
+      `INSERT INTO traitement
+         (id, patient_id, ordonnance_id, medicament_id, source, dosage, frequence,
+          duree_jours, date_debut, instruction, quantite_par_prise, stock_restant)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+      [
+        b.id, b.patientId, ordo?.id ?? null, medId, b.source, b.dosage ?? null, b.frequence ?? null,
+        b.dureeJours, b.dateDebut, b.instructions || null, b.quantite, b.stockRestant ?? null,
+      ],
+    );
+    for (const r of b.rappels) {
+      await db.runAsync('INSERT INTO rappel (id, traitement_id, moment, heure) VALUES (?,?,?,?)', [
+        newId(), b.id, r.moment, r.heure,
+      ]);
+    }
+    await empiler(db, session.userId, 'traitement', b.id, 'CREATE');
+  });
+
+  // Rappels hors ligne (patient uniquement : chez l'aidant, ça effacerait les autres rappels)
+  if (session.role === 'PATIENT') void planifierRappels(await lireTraitementsLocal(b.patientId));
+  void pousserEnAttente();
+}
+
+export async function creerTraitementAvecRepli(b: Record<string, any>): Promise<void> {
+  const complet = { ...b, id: newId(), patientId: b.patientId ?? (await idCourant()) };
+    if (b.ordonnanceId && (await idsEnAttente(await openDb(), 'ordonnance')).includes(b.ordonnanceId))
+    return creerTraitementLocal(complet);
+  await avecRepli<unknown>(() => creerTraitement(complet), () => creerTraitementLocal(complet));
+}
+
+// Pas encore envoyé au serveur : modifier/supprimer doit rester local (sinon 404)
+async function creationEnAttente(id: string): Promise<boolean> {
+  const db = await openDb();
+  return !!(await db.getFirstAsync(
+    `SELECT 1 FROM operation_sync WHERE entite = 'traitement' AND entite_id = ?
+       AND operation = 'CREATE' AND etat <> 'ENVOYE'`,
+    [id],
+  ));
+}
+
+export const modifierTraitementAvecRepli = async (id: string, b: Record<string, any>) =>
+  (await creationEnAttente(id))
+    ? modifierTraitementLocal(id, b)
+    : avecRepli(() => modifierTraitement(id, b), () => modifierTraitementLocal(id, b));
+
+export const supprimerTraitementAvecRepli = async (id: string) =>
+  (await creationEnAttente(id))
+    ? supprimerTraitementLocal(id)
+    : avecRepli(() => supprimerTraitement(id), () => supprimerTraitementLocal(id));
 
 let pushEnCours = false;
 
@@ -814,6 +877,7 @@ async function envoyer(db: SQLiteDatabase, op: OpEnFile): Promise<void> {
     const n = await db.getFirstAsync<any>('SELECT * FROM note WHERE id = ?', [op.entite_id]);
     if (!n) return;
     if (op.operation === 'CREATE') {
+           
       await creerNote({
         id: n.id, patientId: n.patient_id, type: n.type, contenu: n.contenu,
         rendezVousId: n.rendez_vous_id ?? undefined,
@@ -839,7 +903,7 @@ async function envoyer(db: SQLiteDatabase, op: OpEnFile): Promise<void> {
       'SELECT moment, heure FROM rappel WHERE traitement_id = ? ORDER BY heure',
       [t.id],
     );
-    await modifierTraitement(t.id, {
+      const champs = {
       dosage: t.dosage,
       frequence: t.frequence,
       dureeJours: t.duree_jours,
@@ -848,7 +912,24 @@ async function envoyer(db: SQLiteDatabase, op: OpEnFile): Promise<void> {
       quantite: t.quantite_par_prise,
       stockRestant: t.stock_restant,
       rappels,
-    });
+    };
+    if (op.operation === 'CREATE') {
+      if (t.ordonnance_id && (await idsEnAttente(db, 'ordonnance')).includes(t.ordonnance_id))
+    throw new ApiError('Ordonnance pas encore envoyée', 400);
+      const m = await db.getFirstAsync<any>('SELECT * FROM medicament WHERE id = ?', [t.medicament_id]);
+      await creerTraitement({
+        ...champs,
+        id: t.id,
+        patientId: t.patient_id,
+        ordonnanceId: t.ordonnance_id ?? undefined,
+        source: t.source,
+        nom: m.nom_commercial,
+        dci: m.dci ?? undefined,
+        forme: m.forme ?? undefined,
+      });
+    } else {
+      await modifierTraitement(t.id, champs);
+    }
     return;
   }
     if (op.entite === 'rendez_vous') {
@@ -864,6 +945,54 @@ async function envoyer(db: SQLiteDatabase, op: OpEnFile): Promise<void> {
       rappelJour: r.rappel_jour ?? undefined, rappelHeure: r.rappel_heure ?? undefined,
       rappelLe: r.rappel_le ?? undefined,
     });
+    return;
+  }
+    if (op.entite === 'medical' || op.entite === 'medecin') {
+    const [, pid, ...reste] = op.entite === 'medecin' ? op.entite_id.split(':') : ['', op.entite_id];
+    const apiId = (await getSession())?.role === 'AIDANT' ? pid : undefined;
+
+    if (op.entite === 'medical') {
+      const local = await lireMedicalLocal(pid);
+      await saveMedical(
+        {
+          maladies_chroniques: local.maladies_chroniques,
+          allergies: local.allergies,
+          habitudes: local.habitudes,
+        },
+        apiId,
+      );
+      return;
+    }
+
+    const nom = reste.join(':');
+    const existants = (await getMedical(apiId)).medecins.filter((d) => d.nom.toLowerCase() === nom);
+    if (op.operation === 'DELETE') {
+      for (const d of existants) await removeMedecin(d.id, apiId);
+    } else if (!existants.length) {
+      const d = await db.getFirstAsync<Medecin>('SELECT * FROM medecin WHERE id = ?', [op.entite_id]);
+      if (d) await addMedecin(d.nom, d.specialite ?? '', apiId);
+    }
+    return;
+  }
+    if (op.entite === 'ordonnance') {
+    const o = await db.getFirstAsync<any>(
+      `SELECT o.*, m.nom AS medecin_nom FROM ordonnance o
+         LEFT JOIN medecin m ON m.id = o.medecin_id WHERE o.id = ?`,
+      [op.entite_id],
+    );
+    if (!o) return;
+    const imageBase64 = await lirePhotoEnAttente(o.id);
+    if (!imageBase64 || !o.medecin_nom) throw new ApiError('Ordonnance incomplète', 400);
+    const apiId = (await getSession())?.role === 'AIDANT' ? o.patient_id : undefined;
+    const med =
+      (await getMedical(apiId)).medecins.find((d) => d.nom.toLowerCase() === o.medecin_nom.toLowerCase())
+      ?? (await addMedecin(o.medecin_nom, '', apiId));
+    await creerOrdonnance({
+      id: o.id, patientId: o.patient_id, imageBase64, medecinId: med.id,
+      dateEmission: o.date_emission, dateExpiration: o.date_expiration,
+      titre: o.titre ?? '', note: o.note ?? '',
+    });
+    await supprimerPhotoEnAttente(o.id);
     return;
   }
   throw new ApiError('Entité non gérée', 400); // → marquée ERREUR par l'appelant
@@ -882,9 +1011,12 @@ export async function pousserEnAttente(): Promise<void> {
       const marquer = (etat: 'ENVOYE' | 'ERREUR') =>
         db.runAsync('UPDATE operation_sync SET etat = ? WHERE id = ?', [etat, op.id]);
       try {
+         console.log('PUSH', op.entite, op.operation, op.entite_id);
         await envoyer(db, op);
+        console.log('PUSH OK', op.entite_id);
         await marquer('ENVOYE');
       } catch (e) {
+        console.log('PUSH ECHEC', String(e), e instanceof ApiError ? e.status : '');
         if (e instanceof ApiError && e.status === 0) break; // hors ligne : on réessaiera
         if (e instanceof ApiError && [401, 408, 429].includes(e.status)) break; // session expirée / temporaire : on réessaiera
         if (e instanceof ApiError && e.status >= 400 && e.status < 500) {
@@ -921,8 +1053,10 @@ export type OperationErreur = { id: string; libelle: string };
 
 /** Phrase lisible pour une opération (la ligne locale peut avoir disparu : on s'adapte). */
 async function decrire(db: SQLiteDatabase, op: OpEnFile): Promise<string> {
+  
   const verbe =
     op.operation === 'CREATE' ? 'Création' : op.operation === 'DELETE' ? 'Suppression' : 'Modification';
+      if (op.entite === 'ordonnance') return `${verbe} d'une ordonnance`;
 
   if (op.entite === 'note') {
     const n = await db.getFirstAsync<{ contenu: string }>(
@@ -961,6 +1095,8 @@ async function decrire(db: SQLiteDatabase, op: OpEnFile): Promise<string> {
     );
     return t ? `${verbe} du traitement ${t.nom_commercial}` : `${verbe} d'un traitement`;
   }
+    if (op.entite === 'medical') return 'Modification du profil médical';
+  if (op.entite === 'medecin') return `${verbe} du médecin ${op.entite_id.split(':').slice(2).join(':')}`;
   return `${verbe} (${op.entite})`;
 }
 
@@ -994,7 +1130,7 @@ export async function abandonnerOperation(opId: string): Promise<void> {
     [opId],
   );
   if (!op) return;
-  const tables: Record<string, string> = { note: 'note', rendez_vous: 'rendez_vous', prise: 'prise' };
+  const tables: Record<string, string> = { note: 'note', rendez_vous: 'rendez_vous', prise: 'prise',traitement: 'traitement',medecin: 'medecin',ordonnance: 'ordonnance'};
   await db.withTransactionAsync(async () => {
     if (op.operation === 'CREATE' && tables[op.entite]) {
       await db.runAsync(`DELETE FROM ${tables[op.entite]} WHERE id = ?`, [op.entite_id]);
@@ -1034,23 +1170,65 @@ export async function viderBaseLocale(): Promise<void> {
   await viderRapports();
   await viderPhotos();
 }
+/** Tente un dernier envoi, puis compte ce qui serait perdu (en attente ou en erreur). */
+export async function compterNonEnvoyees(): Promise<number> {
+  await pousserEnAttente().catch(() => {});
+  const db = await openDb();
+  const r = await db.getFirstAsync<{ n: number }>(
+    "SELECT count(*) AS n FROM operation_sync WHERE etat IN ('EN_ATTENTE','ERREUR')",
+  );
+  return r?.n ?? 0;
+}
 async function recopierMedical(db: SQLiteDatabase, id: string, m: MedicalProfile) {
-  await db.runAsync(
-    'UPDATE patient SET nom = ?, prenom = ?, maladies_chroniques = ?, allergies = ? WHERE id = ?',
-    [m.person.nom ?? '', m.person.prenom ?? '', m.maladies_chroniques, m.allergies, id],
+  const ops = await db.getAllAsync<{ entite: string; entite_id: string; operation: string }>(
+    "SELECT entite, entite_id, operation FROM operation_sync WHERE etat <> 'ENVOYE' AND entite IN ('medical','medecin')",
   );
-  const h = m.habitudes;
-  await db.runAsync(
-    `INSERT OR REPLACE INTO habitudes_repas (patient_id, reveil, petit_dejeuner, dejeuner, diner, coucher)
-     VALUES (?,?,?,?,?,?)`,
-    [id, h.reveil, h.petit_dejeuner, h.dejeuner, h.diner, h.coucher],
+  const profilBloque = ops.some((o) => o.entite === 'medical' && o.entite_id === id);
+  const supprimes = new Set(ops.filter((o) => o.operation === 'DELETE').map((o) => o.entite_id));
+
+  if (!profilBloque) {
+    await db.runAsync(
+      'UPDATE patient SET nom = ?, prenom = ?, maladies_chroniques = ?, allergies = ? WHERE id = ?',
+      [m.person.nom ?? '', m.person.prenom ?? '', m.maladies_chroniques, m.allergies, id],
+    );
+    const h = m.habitudes;
+    await db.runAsync(
+      `INSERT OR REPLACE INTO habitudes_repas (patient_id, reveil, petit_dejeuner, dejeuner, diner, coucher)
+       VALUES (?,?,?,?,?,?)`,
+      [id, h.reveil, h.petit_dejeuner, h.dejeuner, h.diner, h.coucher],
+    );
+  }
+
+  // médecins à garder : ceux du serveur + ajouts et rendez-vous pas encore envoyés
+  const garder = new Set(ops.filter((o) => o.entite === 'medecin').map((o) => o.entite_id));
+  const rdv = await db.getAllAsync<{ id: string }>(
+    `SELECT r.medecin_id AS id FROM rendez_vous r
+       JOIN operation_sync o ON o.entite = 'rendez_vous' AND o.entite_id = r.id
+      WHERE o.etat <> 'ENVOYE'`,
   );
+  rdv.forEach((r) => garder.add(r.id));
+    const ordos = await db.getAllAsync<{ id: string }>(
+    `SELECT o.medecin_id AS id FROM ordonnance o
+       JOIN operation_sync s ON s.entite = 'ordonnance' AND s.entite_id = o.id
+      WHERE s.etat <> 'ENVOYE'`,
+  );
+  ordos.forEach((r) => garder.add(r.id));
+
   for (const d of m.medecins) {
+    const local = `doc:${id}:${d.nom.toLowerCase()}`;
+    garder.add(local);
     await db.runAsync(
       `INSERT INTO medecin (id, patient_id, nom, specialite) VALUES (?,?,?,?)
        ON CONFLICT(id) DO UPDATE SET specialite = excluded.specialite`,
-      [`doc:${id}:${d.nom.toLowerCase()}`, id, d.nom, d.specialite],
+      [local, id, d.nom, d.specialite],
     );
+  }
+
+  const locaux = await db.getAllAsync<{ id: string }>('SELECT id FROM medecin WHERE patient_id = ?', [id]);
+  for (const l of locaux) {
+    if (supprimes.has(l.id) || !garder.has(l.id)) {
+      await db.runAsync('DELETE FROM medecin WHERE id = ?', [l.id]);
+    }
   }
 }
 
@@ -1075,8 +1253,131 @@ async function lireMedicalLocal(id: string): Promise<MedicalProfile> {
 }
 
 // Aidant : la personne demandée ou sélectionnée. Patient : toujours son propre profil.
+async function cible(personId?: string) {
+  const session = await getSession();
+  if (!session) throw new Error('Aucune session');
+  const aidant = session.role === 'AIDANT';
+  const id = aidant && personId ? personId : await idCourant();
+  return { userId: session.userId, id, apiId: aidant ? id : undefined };
+}
+
+async function medicalEnAttente(id: string): Promise<boolean> {
+  const db = await openDb();
+  return !!(await db.getFirstAsync(
+    `SELECT 1 FROM operation_sync WHERE etat = 'EN_ATTENTE'
+       AND ((entite = 'medical' AND entite_id = ?) OR (entite = 'medecin' AND entite_id LIKE ?))`,
+    [id, `doc:${id}:%`],
+  ));
+}
+
 export async function getMedicalAvecRepli(personId?: string): Promise<MedicalProfile> {
-  const aidant = (await getSession())?.role === 'AIDANT';
-  const id = aidant ? (personId ?? (await idCourant())) : undefined;
-  return avecRepli(() => getMedical(id), async () => lireMedicalLocal(id ?? (await idCourant())));
+  const c = await cible(personId);
+  if (await medicalEnAttente(c.id)) return lireMedicalLocal(c.id);
+  return avecRepli(() => getMedical(c.apiId), () => lireMedicalLocal(c.id));
+}
+
+async function enregistrerMedicalLocal(userId: string, id: string, b: MedicalUpdate) {
+  const db = await openDb();
+  const h = b.habitudes;
+  await db.withTransactionAsync(async () => {
+    await db.runAsync('UPDATE patient SET maladies_chroniques = ?, allergies = ? WHERE id = ?', [
+      b.maladies_chroniques, b.allergies, id,
+    ]);
+    await db.runAsync(
+      `INSERT OR REPLACE INTO habitudes_repas (patient_id, reveil, petit_dejeuner, dejeuner, diner, coucher)
+       VALUES (?,?,?,?,?,?)`,
+      [id, h.reveil, h.petit_dejeuner, h.dejeuner, h.diner, h.coucher],
+    );
+    await empiler(db, userId, 'medical', id, 'UPDATE');
+  });
+  void pousserEnAttente();
+}
+
+export async function saveMedicalAvecRepli(b: MedicalUpdate, personId?: string): Promise<void> {
+  const c = await cible(personId);
+  const local = () => enregistrerMedicalLocal(c.userId, c.id, b);
+  if (await medicalEnAttente(c.id)) return local();
+  return avecRepli(() => saveMedical(b, c.apiId), local);
+}
+
+async function ajouterMedecinLocal(userId: string, patientId: string, nom: string, specialite: string): Promise<Medecin> {
+  const db = await openDb();
+  const id = `doc:${patientId}:${nom.toLowerCase()}`;
+  await db.withTransactionAsync(async () => {
+    await db.runAsync("DELETE FROM operation_sync WHERE entite = 'medecin' AND entite_id = ?", [id]);
+    await db.runAsync(
+      `INSERT INTO medecin (id, patient_id, nom, specialite) VALUES (?,?,?,?)
+       ON CONFLICT(id) DO UPDATE SET specialite = excluded.specialite`,
+      [id, patientId, nom, specialite || null],
+    );
+    await empiler(db, userId, 'medecin', id, 'CREATE');
+  });
+  void pousserEnAttente();
+  return { id, nom, specialite: specialite || null };
+}
+
+export async function addMedecinAvecRepli(nom: string, specialite: string, personId?: string): Promise<Medecin> {
+  const c = await cible(personId);
+  return avecRepli(
+    () => addMedecin(nom, specialite, c.apiId),
+    () => ajouterMedecinLocal(c.userId, c.id, nom, specialite),
+  );
+}
+
+export async function removeMedecinAvecRepli(d: Medecin, personId?: string): Promise<void> {
+  const c = await cible(personId);
+  const local = async () => {
+    const id = `doc:${c.id}:${d.nom.toLowerCase()}`;
+    const db = await openDb();
+    await db.withTransactionAsync(async () => {
+      await db.runAsync('DELETE FROM medecin WHERE id = ?', [id]);
+      await empiler(db, c.userId, 'medecin', id, 'DELETE');
+    });
+    void pousserEnAttente();
+  };
+  // id « doc:… » = liste lue hors ligne : le serveur ne le connaît pas
+  if (d.id.startsWith('doc:') || (await medicalEnAttente(c.id))) return local();
+  return avecRepli(() => removeMedecin(d.id, c.apiId), local);
+}
+export async function creerOrdonnanceAvecRepli(b: {
+  uri: string; imageBase64: string; medecinId: string; medecinNom: string;
+  dateEmission: string; dateExpiration: string; titre: string; note: string;
+}): Promise<OrdonnanceApi> {
+  const session = await getSession();
+  if (!session) throw new Error('Aucune session');
+  const patientId = await idCourant();
+  const id = newId();
+  const { uri, medecinNom, ...champs } = b;
+
+  const local = async (): Promise<OrdonnanceApi> => {
+    await garderPhotoEnAttente(id, uri);
+    const db = await openDb();
+    const medId = `doc:${patientId}:${medecinNom.toLowerCase()}`;
+    await db.withTransactionAsync(async () => {
+      await db.runAsync(
+        'INSERT INTO medecin (id, patient_id, nom) VALUES (?,?,?) ON CONFLICT(id) DO NOTHING',
+        [medId, patientId, medecinNom],
+      );
+      await db.runAsync(
+        `INSERT INTO ordonnance (id, patient_id, titre, note, medecin_id, date_emission, date_expiration)
+         VALUES (?,?,?,?,?,?,?)`,
+        [id, patientId, b.titre, b.note, medId, b.dateEmission, b.dateExpiration],
+      );
+      await empiler(db, session.userId, 'ordonnance', id, 'CREATE');
+    });
+    void pousserEnAttente();
+    return {
+      id, patientId, dateEmission: b.dateEmission, dateExpiration: b.dateExpiration,
+      photoUrl: `/ordonnances/${id}/photo`, titre: b.titre, note: b.note,
+      medecinId: medId, medecinNom,
+    };
+  };
+
+  if (b.medecinId.startsWith('doc:')) return local(); // médecin connu seulement en local
+  return avecRepli(() => creerOrdonnance({ ...champs, id, patientId }), local);
+}
+
+export async function lireOrdonnancesEnAttente(patientId: string) {
+  const ids = new Set(await idsEnAttente(await openDb(), 'ordonnance'));
+  return (await lireOrdonnancesLocal(patientId)).filter((o) => ids.has(o.id));
 }

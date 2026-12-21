@@ -231,6 +231,7 @@ export async function creerOrdonnance(body: {
   titre?: string;
   note?: string;
   medecinId: string;
+  id?: string;
 }): Promise<OrdonnanceApi> {
   const data = await apiFetch('/ordonnances', {
     method: 'POST',

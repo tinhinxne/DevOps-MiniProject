@@ -29,4 +29,26 @@ export function photoEnCache(uri: string, headers?: Record<string, string>) {
   return p;
 }
 
-export const viderPhotos = () => FileSystem.deleteAsync(DOSSIER, { idempotent: true });
+// Photos pas encore envoyées : hors du cache, que le système peut vider
+const ATTENTE = `${FileSystem.documentDirectory}ordonnances_attente/`;
+
+export async function garderPhotoEnAttente(id: string, uri: string) {
+  await FileSystem.makeDirectoryAsync(ATTENTE, { intermediates: true });
+  await FileSystem.makeDirectoryAsync(DOSSIER, { intermediates: true });
+  await FileSystem.copyAsync({ from: uri, to: `${ATTENTE}${id}.jpg` });
+  await FileSystem.copyAsync({ from: uri, to: `${DOSSIER}${id}_photo.jpg` }); // pour l'affichage
+}
+
+export async function lirePhotoEnAttente(id: string) {
+  const f = `${ATTENTE}${id}.jpg`;
+  if (!(await FileSystem.getInfoAsync(f)).exists) return null;
+  return FileSystem.readAsStringAsync(f, { encoding: 'base64' });
+}
+
+export const supprimerPhotoEnAttente = (id: string) =>
+  FileSystem.deleteAsync(`${ATTENTE}${id}.jpg`, { idempotent: true });
+
+export async function viderPhotos() {
+  await FileSystem.deleteAsync(DOSSIER, { idempotent: true });
+  await FileSystem.deleteAsync(ATTENTE, { idempotent: true });
+}

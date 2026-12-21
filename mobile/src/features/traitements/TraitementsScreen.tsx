@@ -33,7 +33,7 @@ import {
   renouvelerOrdonnance,
 } from '@/utils/api';
 import type { Medecin, TraitementApi } from '@/utils/api';
-import { avecRepli, lireTraitementsLocal ,lireOrdonnancesLocal} from '@/db/sync';
+import { avecRepli, lireTraitementsLocal ,lireOrdonnancesLocal,listerMedecinsAvecRepli, addMedecinAvecRepli, creerOrdonnanceAvecRepli, lireOrdonnancesEnAttente} from '@/db/sync';
 import { ymd } from '@/utils/traitement';
 
 import { Medicament, Ordonnance } from './mock';
@@ -161,13 +161,15 @@ const maj = (p: Partial<Reglages>) => {
           const courant = await getSelectedPatient();
       if (!courant) throw new Error('Aucun patient sélectionné.');
       let coupe = false;
-      const data = await avecRepli(
+      const recues = await avecRepli(
         () => listerOrdonnances(courant.id),
         () => {
           coupe = true;
           return lireOrdonnancesLocal(courant.id);
         },
       );
+            const attente = await lireOrdonnancesEnAttente(courant.id);
+      const data = [...attente.filter((a) => !recues.some((r) => r.id === a.id)), ...recues];
       setHorsLigne(coupe);
      // dans charger(), remplace setListe(data.map(...)) par :
        if (data) {
@@ -273,7 +275,7 @@ planifierRappels(trait);   // <- ajoute
     setMedNom('');
     setMedSpec('');
     try {
-      const l = await listerMedecins();
+      const l = await listerMedecinsAvecRepli();
       setMedecins(l);
       setNouveauMed(l.length === 0); // aucun médecin -> saisie directe
     } catch {
@@ -303,7 +305,7 @@ planifierRappels(trait);   // <- ajoute
       let idMedecin = medecinId;
       let nomMedecin = medecins.find((m) => m.id === medecinId)?.nom;
       if (nouveauMed) {
-        const m = await creerMedecin(medNom.trim(), medSpec.trim());
+        const m = await addMedecinAvecRepli(medNom.trim(), medSpec.trim());
         idMedecin = m.id;
         nomMedecin = m.nom;
         // si l'envoi échoue ensuite, un nouvel essai réutilise ce médecin (pas de doublon)
@@ -311,7 +313,9 @@ planifierRappels(trait);   // <- ajoute
         setMedecinId(m.id);
         setNouveauMed(false);
       }
-      const created = await creerOrdonnance({
+      const created = await creerOrdonnanceAvecRepli({
+        uri: brouillon.uri,
+        medecinNom: nomMedecin!,
         imageBase64: brouillon.base64 ?? '',
         dateEmission: ymd(aujourdhui),
         dateExpiration: ymd(expire),
@@ -382,7 +386,16 @@ planifierRappels(trait);   // <- ajoute
 
 
   // Arrivée depuis le « + » de la barre du bas (Une ordonnance) : on lance la caméra directement
-  const { scan } = useLocalSearchParams<{ scan?: string }>();
+  const { scan, onglet: ongletDemande } = useLocalSearchParams<{ scan?: string; onglet?: Onglet }>();
+
+useFocusEffect(
+  useCallback(() => {
+    if (!ongletDemande) return;
+    router.setParams({ onglet: undefined });
+    setOnglet(ongletDemande);
+    setDetailId(null);
+  }, [ongletDemande, router]),
+);
   useFocusEffect(
     useCallback(() => {
       if (!scan) return;
