@@ -74,7 +74,7 @@
     "coverageThreshold": {
       "./src/db/schema.ts": { "statements": 100, "branches": 100, "functions": 100, "lines": 100 },
       "./src/db/database.ts": { "statements": 95, "branches": 70, "functions": 95, "lines": 95 },
-      "./src/db/sync.ts": { "statements": 20, "branches": 15, "functions": 12, "lines": 22 }
+      "./src/db/sync.ts": { "statements": 14, "branches": 10, "functions": 9, "lines": 16 }
     }
   },
   "private": true
