@@ -144,7 +144,7 @@ describe('POST /notes : création', () => {
     expect(res.status).toBe(201);
     expect(res.body.note.type).toBe('MEMO');
     expect(client.query).toHaveBeenCalledTimes(1);
-    expect(appel(client, 'INSERT INTO note')[1]).toEqual([3, null, 'MEMO', 'Penser à l’ordonnance']);
+    expect(appel(client, 'INSERT INTO note')[1]).toEqual([null, 3, null, 'MEMO', 'Penser à l’ordonnance']); // ✅
   });
 
   it('201 QUESTION : rattachée au rendez-vous demandé', async () => {
@@ -159,7 +159,7 @@ describe('POST /notes : création', () => {
     expect(res.status).toBe(201);
     expect(res.body.note).toEqual(attendu);
     expect(appel(client, 'id = $1 AND patient_id = $2')[1]).toEqual(['r7', 3]);
-    expect(appel(client, 'INSERT INTO note')[1]).toEqual([3, 'r7', 'QUESTION', 'Quel dosage ?']);
+    expect(appel(client, 'INSERT INTO note')[1]).toEqual([null, 3, 'r7', 'QUESTION', 'Quel dosage ?']); // ✅
   });
 
   it('201 QUESTION sans rendez-vous demandé : prend le prochain rendez-vous', async () => {
@@ -172,7 +172,7 @@ describe('POST /notes : création', () => {
     const res = await creer({ patientId: 3, type: 'QUESTION', contenu: 'Quel dosage ?' });
 
     expect(res.status).toBe(201);
-    expect(appel(client, 'INSERT INTO note')[1][1]).toBe('r2');
+    expect(appel(client, 'INSERT INTO note')[1][2]).toBe('r2'); // ✅
   });
 
   it('201 QUESTION sans aucun rendez-vous à venir : rendez_vous_id nul', async () => {
@@ -182,7 +182,7 @@ describe('POST /notes : création', () => {
     const res = await creer({ patientId: 3, type: 'QUESTION', contenu: 'Quel dosage ?' });
 
     expect(res.status).toBe(201);
-    expect(appel(client, 'INSERT INTO note')[1][1]).toBeNull();
+    expect(appel(client, 'INSERT INTO note')[1][2]).toBeNull(); // ✅
     expect(res.body.note.rendezVousId).toBeNull();
   });
 
@@ -192,7 +192,7 @@ describe('POST /notes : création', () => {
 
     await creer({ patientId: 3, type: 'MEMO', contenu: 'a'.repeat(1500) });
 
-    expect(appel(client, 'INSERT INTO note')[1][3]).toHaveLength(1000);
+    expect(appel(client, 'INSERT INTO note')[1][4]).toHaveLength(1000); // ✅
   });
 
   it('500 si l’insertion échoue', async () => {
