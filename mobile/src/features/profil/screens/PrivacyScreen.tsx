@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -14,12 +14,15 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-
 import { colors, spacing } from '@/theme';
-import { ApiError } from '@/utils/api';
-import { changerMotDePasse, preparerExportPdf, telechargerMesDonnees } from '@/utils/compte';
+import { ApiError, logout } from '@/utils/api';
+import { changerMotDePasse, preparerExportPdf, supprimerCompte, telechargerMesDonnees } from '@/utils/compte';
 import { messageErreurExport, partagerTexte, partagerUri } from '@/utils/partage';
 import { SubPageHeader } from '../../../components/SubPageHeader';
+import { getAidants } from '@/utils/compte';
+import { useRouter, type Href } from 'expo-router';
+import { viderRappels } from '@/utils/rappels';
+
 
 const BORDER = '#D6E6F5';
 const FIELD_BG = '#F4F8FD';
@@ -27,6 +30,8 @@ const MIN_LENGTH = 8;
 
 export default function PrivacyScreen() {
   const insets = useSafeAreaInsets();
+
+  const router = useRouter();
 
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
@@ -99,22 +104,43 @@ export default function PrivacyScreen() {
     ]);
   };
 
-  const onDeleteAccount = () => {
-    Alert.alert(
-      'Supprimer mon compte',
-      'Toutes vos données seront supprimées définitivement. Cette action est irréversible.',
-      [
-        { text: 'Annuler', style: 'cancel' },
-        {
-          text: 'Supprimer',
-          style: 'destructive',
-          onPress: () => {
-            // TODO : appeler le service de suppression de compte puis rediriger vers le login
-          },
-        },
-      ],
-    );
-  };
+  const supprimer = async () => {
+  try {
+    await supprimerCompte();
+  } catch (e) {
+    const msg = e instanceof ApiError ? e.message : 'Suppression impossible. Réessayez.';
+    if (Platform.OS === 'web') window.alert(msg);
+    else Alert.alert('Erreur', msg);
+    return;
+  }
+  // Compte supprimé : on nettoie le téléphone
+  try {
+    await viderRappels();
+    await logout();
+  } finally {
+    router.replace('/login' as Href);
+  }
+};
+
+const onDeleteAccount = () => {
+  const message = 'Toutes vos données seront supprimées définitivement. Cette action est irréversible.';
+  if (Platform.OS === 'web') {
+    if (window.confirm(message)) supprimer();
+    return;
+  }
+  Alert.alert('Supprimer mon compte', message, [
+    { text: 'Annuler', style: 'cancel' },
+    { text: 'Supprimer', style: 'destructive', onPress: supprimer },
+  ]);
+};
+
+
+const [aidant, setAidant] = useState<string | null>(null);
+useEffect(() => {
+  getAidants().then((d) => setAidant(d.aidants[0]?.prenom ?? null)).catch(() => {});
+}, []);
+
+
 
   return (
     <KeyboardAvoidingView
@@ -191,8 +217,7 @@ export default function PrivacyScreen() {
             </View>
             <View style={styles.rowText}>
               <Text style={styles.rowTitle}>Partage avec mon aidante</Text>
-              {/* TODO : remplacer "Sophie" par profile.caregiver.name */}
-              <Text style={styles.rowSub}>Sophie voit mes prises (lecture seule)</Text>
+              <Text style={styles.rowSub}>{aidant ? `${aidant} reçoit mes alertes d'oubli` : 'Aucun aidant'}</Text>
             </View>
             <Switch
               value={sharing}
