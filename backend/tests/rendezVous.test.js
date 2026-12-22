@@ -149,9 +149,9 @@ describe('POST /rendez-vous : création', () => {
     const insertion = client.query.mock.calls.find(([sql]) =>
       sql.includes('INSERT INTO rendez_vous')
     );
-    expect(insertion[3][4]).toBe('La veille à 09:00');
-    expect(insertion[4][5]).toBe('1J');
-    expect(insertion[5][6]).toBe('09:00');
+       expect(insertion[1][4]).toBe('La veille à 09:00');
+    expect(insertion[1][5]).toBe('1J');
+    expect(insertion[1][6]).toBe('09:00');
   });
 });
 
