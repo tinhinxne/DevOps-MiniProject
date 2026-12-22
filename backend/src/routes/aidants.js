@@ -243,4 +243,60 @@ router.post('/invitations/:token/reponse', async (req, res) => {
   }
 });
 
+
+// Mes aidants + mon seuil
+router.get('/', requireAuth, async (req, res) => {
+  try {
+    const a = await pool.query(
+      `SELECT pn.id, pn.prenom, pn.canal, pn.relation, pn.statut
+         FROM proche_notifie pn JOIN patient p ON p.id = pn.patient_id
+        WHERE p.utilisateur_id = $1 ORDER BY pn.prenom`,
+      [req.userId]
+    );
+    const n = await pool.query(
+      'SELECT seuil_oublis FROM parametre_notif WHERE utilisateur_id = $1',
+      [req.userId]
+    );
+    res.json({ aidants: a.rows, seuil: n.rows[0]?.seuil_oublis ?? 3 });
+  } catch (err) {
+    req.log.error({ err }, 'list aidants error');
+    fail(res, 500, 'ERREUR_SERVEUR', 'Erreur serveur');
+  }
+});
+
+router.put('/seuil', requireAuth, async (req, res) => {
+  const { seuil } = req.body || {};
+  if (!Number.isInteger(seuil) || seuil < 1 || seuil > 10) {
+    return fail(res, 400, 'SEUIL_INVALIDE', 'Seuil entre 1 et 10');
+  }
+  try {
+    await pool.query(
+      `INSERT INTO parametre_notif (utilisateur_id, seuil_oublis) VALUES ($1, $2)
+       ON CONFLICT (utilisateur_id) DO UPDATE SET seuil_oublis = EXCLUDED.seuil_oublis`,
+      [req.userId, seuil]
+    );
+    res.json({ seuil });
+  } catch (err) {
+    req.log.error({ err }, 'seuil error');
+    fail(res, 500, 'ERREUR_SERVEUR', 'Erreur serveur');
+  }
+});
+
+router.delete('/:id', requireAuth, async (req, res) => {
+  if (!UUID_REGEX.test(req.params.id)) return fail(res, 404, 'AIDANT_INTROUVABLE', 'Aidant introuvable');
+  try {
+    const { rowCount } = await pool.query(
+      `DELETE FROM proche_notifie pn USING patient p
+        WHERE pn.id = $1 AND pn.patient_id = p.id AND p.utilisateur_id = $2`,
+      [req.params.id, req.userId]
+    );
+    if (!rowCount) return fail(res, 404, 'AIDANT_INTROUVABLE', 'Aidant introuvable');
+    res.status(204).end();
+  } catch (err) {
+    req.log.error({ err }, 'delete aidant error');
+    fail(res, 500, 'ERREUR_SERVEUR', 'Erreur serveur');
+  }
+});
+
+
 module.exports = router;
