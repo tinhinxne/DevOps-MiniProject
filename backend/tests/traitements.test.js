@@ -145,7 +145,7 @@ describe('POST /traitements : création', () => {
     expect(appel(client, 'SELECT id FROM medicament')[1]).toEqual(['Doliprane', '500 mg', 'comprimé']);
     expect(appel(client, 'INSERT INTO medicament')).toBeUndefined();
     expect(appel(null,client, 'INSERT INTO traitement')[1]).toEqual([
-      3, null, 7, 'MANUEL', '500 mg', '3 fois par jour', 7, '2026-12-20', null, 2, null,
+      null, 3, null, 7, 'MANUEL', '500 mg', '3 fois par jour', 7, '2026-12-20', null, 2, null,
     ]);
     const insertionsRappels = client.query.mock.calls.filter(([sql]) => sql.includes('INSERT INTO rappel'));
     expect(insertionsRappels.map(([, params]) => params)).toEqual([
@@ -180,7 +180,7 @@ describe('POST /traitements : création', () => {
       'Doliprane', 'paracétamol', '500 mg', 'comprimé', true,
     ]);
     expect(appel(null,client, 'INSERT INTO traitement')[1]).toEqual([
-      3, 'o1', 8, 'ORDONNANCE', '500 mg', '3 fois par jour', 7, '2026-12-20', 'après le repas', 2, 30,
+      null, 3, 'o1', 8, 'ORDONNANCE', '500 mg', '3 fois par jour', 7, '2026-12-20', 'après le repas', 2, 30,
     ]);
   });
 
