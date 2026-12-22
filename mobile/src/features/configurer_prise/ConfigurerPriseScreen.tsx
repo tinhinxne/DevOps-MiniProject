@@ -1,9 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-// import { useState } from 'react';
-
 import { useEffect, useState } from 'react';
-
 import {
   Alert,
   KeyboardAvoidingView,
@@ -15,25 +12,22 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { detecterInteractions, Interaction } from './interactions';
-import { Button, DateTimeField, Input } from '../../components';
-import { colors, fontSize, radius, spacing } from '../../theme';
-import { formatTime } from '../../utils/datetime';
-
-import { FREQUENCES } from '../saisie_manuelle/constants';
 
 import {
-  creerTraitement,
-  listerHabitudes,
-  listerTraitements,
-  modifierTraitement,
-} from '../../utils/api';
-
-
-
+  avecRepli,
+  creerTraitementAvecRepli,
+  getMedicalAvecRepli,
+  lireTraitementsLocal,
+  modifierTraitementAvecRepli,
+} from '@/db/sync';
+import { Button, DateTimeField, Input } from '../../components';
+import { colors, fontSize, radius, spacing } from '../../theme';
+import { ApiError, getSelectedPatient, listerTraitements } from '../../utils/api';
+import { formatTime } from '../../utils/datetime';
 import { momentDepuisLabel, momentsDepuisHabitudes, Moment, ymd } from '../../utils/traitement';
-
+import { FREQUENCES } from '../saisie_manuelle/constants';
 import { SelectField } from '../saisie_manuelle/SelectField';
+import { detecterInteractions, Interaction } from './interactions';
 
 const DEFAULT_CUSTOM_TIME = new Date(2000, 0, 1, 15, 30);
 const fmtDate = (d: Date) => d.toLocaleDateString('fr-FR');
@@ -110,55 +104,63 @@ export function ConfigurerPriseScreen() {
   const [instructions, setInstructions] = useState(params.instructions ?? '');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-
-
   const [existants, setExistants] = useState<{ nom: string }[]>([]);
-
-
-
-
-    useEffect(() => {
+    // Moments : habitudes (avec repli hors ligne) + heures du médicament + heures « Perso »
+  useEffect(() => {
     let actif = true;
-    listerHabitudes()
-      .then((h) => momentsDepuisHabitudes(h))
-      .catch(() => momentsDepuisHabitudes(null)) // réseau KO : heures par défaut
+    getMedicalAvecRepli(params.patientId)
+      .then((p) => momentsDepuisHabitudes(p.habitudes))
+      .catch(() => momentsDepuisHabitudes(null))
       .then((base) => {
         if (!actif) return;
-        // heures déjà utilisées par le médicament mais absentes des habitudes -> on les ajoute
         const extra = rappelsInit
           .filter((r) => !base.some((m) => m.time === r.heure))
           .map((r) => ({ id: `perso-${r.heure}`, label: 'Perso', time: r.heure }));
-        setMoments([...base, ...extra]);
-        setSelectedIds(
-          rappelsInit.map((r) => base.find((m) => m.time === r.heure)?.id ?? `perso-${r.heure}`),
+        setMoments((cur) => [
+          ...base,
+          ...extra,
+          ...cur.filter(
+            (m) =>
+              m.id.startsWith('perso-') &&
+              !base.some((b) => b.time === m.time) &&
+              !extra.some((e) => e.id === m.id),
+          ),
+        ]);
+        const coches = rappelsInit.map(
+          (r) => base.find((m) => m.time === r.heure)?.id ?? `perso-${r.heure}`,
         );
+        // on garde aussi ce qui a été coché pendant le chargement
+        setSelectedIds((cur) => [
+          ...new Set([
+            ...coches,
+            ...cur.map((id) => base.find((m) => `perso-${m.time}` === id)?.id ?? id),
+          ]),
+        ]);
         setChargementMoments(false);
       });
     return () => {
       actif = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [params.patientId]);
 
-
-
-
-
-
-useEffect(() => {
-  let actif = true;
-  listerTraitements(params.patientId)
-    .then((liste) => {
+  // Traitements existants : fréquence (en modification) + interactions
+  useEffect(() => {
+    let actif = true;
+    (async () => {
+      const pid = params.patientId ?? (await getSelectedPatient())?.id;
+      if (!pid) return;
+      const liste = await avecRepli(() => listerTraitements(pid), () => lireTraitementsLocal(pid));
       if (!actif) return;
-      // en modification, on s'exclut soi-même pour ne pas détecter une interaction avec soi
+      const f = liste.find((t) => t.id === params.id)?.frequence;
+      if (f && FREQUENCES.includes(f)) setFrequence(f);
       setExistants(liste.filter((t) => t.id !== params.id).map((t) => ({ nom: t.nom })));
-    })
-    .catch(() => {});
-  return () => {
-    actif = false;
-  };
-}, [params.patientId, params.id]);
-
+    })().catch(() => {});
+    return () => {
+      actif = false;
+    };
+  }, [params.id, params.patientId]);
+  
 
   // const interactions = detecterInteractions(
   //   { nom, dci },
@@ -225,14 +227,18 @@ useEffect(() => {
       };
 
       if (params.id) {
-        await modifierTraitement(params.id, payload);
+        await modifierTraitementAvecRepli(params.id, payload);
       } else {
         // patientId absent => creerTraitement prend le patient sélectionné sur le téléphone
-        await creerTraitement({ patientId: params.patientId, ...payload });
+        await creerTraitementAvecRepli({ patientId: params.patientId, ...payload });
       }
-      router.replace('/ordonnances');
+      router.replace({ pathname: '/ordonnances', params: { onglet: 'medicaments' } } as any);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Erreur inconnue');
+      setError(
+        e instanceof ApiError && e.code === 'RESEAU'
+          ? 'Connexion requise pour ajouter un traitement. Réessaie quand tu as du réseau.'
+          : e instanceof Error ? e.message : 'Erreur inconnue',
+      );
     } finally {
       setSaving(false);
     }

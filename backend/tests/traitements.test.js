@@ -144,8 +144,8 @@ describe('POST /traitements : création', () => {
     expect(res.body.traitement).toEqual({ id: 't1', patient_id: 3 });
     expect(appel(client, 'SELECT id FROM medicament')[1]).toEqual(['Doliprane', '500 mg', 'comprimé']);
     expect(appel(client, 'INSERT INTO medicament')).toBeUndefined();
-    expect(appel(client, 'INSERT INTO traitement')[1]).toEqual([
-      3, null, 7, 'MANUEL', '500 mg', '3 fois par jour', 7, '2026-12-20', null, 2, null,
+       expect(appel(client, 'INSERT INTO traitement')[1]).toEqual([
+      null, 3, null, 7, 'MANUEL', '500 mg', '3 fois par jour', 7, '2026-12-20', null, 2, null,
     ]);
     const insertionsRappels = client.query.mock.calls.filter(([sql]) => sql.includes('INSERT INTO rappel'));
     expect(insertionsRappels.map(([, params]) => params)).toEqual([
@@ -179,8 +179,8 @@ describe('POST /traitements : création', () => {
     expect(appel(client, 'INSERT INTO medicament')[1]).toEqual([
       'Doliprane', 'paracétamol', '500 mg', 'comprimé', true,
     ]);
-    expect(appel(client, 'INSERT INTO traitement')[1]).toEqual([
-      3, 'o1', 8, 'ORDONNANCE', '500 mg', '3 fois par jour', 7, '2026-12-20', 'après le repas', 2, 30,
+       expect(appel(client, 'INSERT INTO traitement')[1]).toEqual([
+      null, 3, 'o1', 8, 'ORDONNANCE', '500 mg', '3 fois par jour', 7, '2026-12-20', 'après le repas', 2, 30,
     ]);
   });
 
@@ -189,14 +189,14 @@ describe('POST /traitements : création', () => {
     async (_nom, stockRestant) => {
       repondre(client, [PATIENT_OK, ['SELECT id FROM medicament', { rows: [{ id: 7 }] }], ['INSERT INTO traitement', insertion]]);
       await creer({ ...valide, stockRestant });
-      expect(appel(client, 'INSERT INTO traitement')[1][10]).toBeNull();
+      expect(appel(client, 'INSERT INTO traitement')[1][11]).toBeNull();
     },
   );
 
   it('quantité par défaut : 1 prise', async () => {
     repondre(client, [PATIENT_OK, ['SELECT id FROM medicament', { rows: [{ id: 7 }] }], ['INSERT INTO traitement', insertion]]);
     await creer({ ...valide, quantite: undefined });
-    expect(appel(client, 'INSERT INTO traitement')[1][9]).toBe(1);
+    expect(appel(client, 'INSERT INTO traitement')[1][10]).toBe(1);
   });
 
   it('404 PATIENT_INTROUVABLE si l’identifiant du patient est invalide', async () => {

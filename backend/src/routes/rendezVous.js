@@ -23,6 +23,7 @@ const LIBELLES = {
   '2J': '2 jours avant',
 };
 const HEURE = /^([01]\d|2[0-3]):[0-5]\d$/;
+const ID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Un rdv + le nom du médecin (jointure)
 const SELECT_RDV = `
@@ -86,6 +87,8 @@ router.post('/', async (req, res) => {
   if (date.getTime() < Date.now() - 60000)
     return bad(res, 'DATE_PASSEE', 'La date du rendez-vous doit être dans le futur');
   if (!nom) return bad(res, 'MEDECIN_MANQUANT', 'Médecin requis');
+  if (b.id !== undefined && !ID_REGEX.test(String(b.id)))
+    return bad(res, 'ID_INVALIDE', 'Identifiant invalide');
 
   const specialite = String(b.specialite ?? '').trim().slice(0, 100) || null;
   const lieu = String(b.lieu ?? '').trim().slice(0, 255) || null;
@@ -133,11 +136,21 @@ router.post('/', async (req, res) => {
         'INSERT INTO medecin (patient_id, nom, specialite) VALUES ($1,$2,$3) RETURNING id',
         [patientId, nom, specialite])).rows[0].id;
 
-    const ins = await client.query(
+      const ins = await client.query(
       `INSERT INTO rendez_vous
-         (patient_id, medecin_id, date_rdv, rappel, rappel_jour, rappel_heure, rappel_le, lieu)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
-      [patientId, medecinId, date.toISOString(), rappel, rappelJour, rappelHeure, rappelLe, lieu]);
+         (id, patient_id, medecin_id, date_rdv, rappel, rappel_jour, rappel_heure, rappel_le, lieu)
+       VALUES (COALESCE($1::uuid, gen_random_uuid()),$2,$3,$4,$5,$6,$7,$8,$9)
+       ON CONFLICT (id) DO NOTHING RETURNING id`,
+      [b.id ?? null, patientId, medecinId, date.toISOString(), rappel, rappelJour, rappelHeure, rappelLe, lieu]);
+
+    if (ins.rows.length === 0) {
+      // Déjà créé (retry après une coupure) : on renvoie l'existant s'il est bien à ce patient
+      const ex = await client.query(
+        `${SELECT_RDV} WHERE r.id = $1 AND r.patient_id = $2`, [b.id, patientId]);
+      if (!ex.rows[0])
+        return res.status(409).json({ code: 'ID_DEJA_UTILISE', error: 'Identifiant déjà utilisé' });
+      return res.status(200).json({ rendezVous: sortie(ex.rows[0]) });
+    }
 
     const { rows } = await client.query(`${SELECT_RDV} WHERE r.id = $1`, [ins.rows[0].id]);
     res.status(201).json({ rendezVous: sortie(rows[0]) });

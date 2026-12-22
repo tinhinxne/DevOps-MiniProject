@@ -4,14 +4,13 @@ import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Button, Card, Input } from '../../components';
 import { colors, fontSize, radius, spacing } from '../../theme';
+import type { NoteApi, RendezVousApi } from '../../utils/api';
 import {
-  cocherNote,
-  creerNote,
-  listerNotes,
-  prochainRendezVous,
-  type NoteApi,
-  type RendezVousApi,
-} from '../../utils/api';
+  cocherNoteAvecRepli,
+  creerNoteAvecRepli,
+  listerNotesAvecRepli,
+  prochainRendezVousAvecRepli,
+} from '@/db/sync';
 import { formatShortDate } from '../../utils/datetime';
 
 type Kind = 'question' | 'note';
@@ -29,10 +28,10 @@ export function NotesTab(_props: Props) {
 
   // Au chargement : notes et questions + prochain rendez-vous (pour le titre)
   useEffect(() => {
-    listerNotes()
+    listerNotesAvecRepli()
       .then(setNotes)
       .catch((e: any) => setError(e.message || 'Impossible de charger les notes.'));
-    prochainRendezVous()
+    prochainRendezVousAvecRepli()
       .then(setProchain)
       .catch(() => {});
   }, []);
@@ -51,7 +50,7 @@ export function NotesTab(_props: Props) {
     // on met à jour l'écran tout de suite, puis on prévient le serveur
     setNotes((current) => current.map((n) => (n.id === id ? { ...n, fait: !fait } : n)));
     try {
-      await cocherNote(id, !fait);
+          await cocherNoteAvecRepli(id, !fait);
     } catch (e: any) {
       setNotes((current) => current.map((n) => (n.id === id ? { ...n, fait } : n)));
       setError(e.message || 'Impossible de mettre à jour la question.');
@@ -65,7 +64,7 @@ export function NotesTab(_props: Props) {
     setSuccess('');
     setSaving(true);
     try {
-      const created = await creerNote({
+           const created = await creerNoteAvecRepli({
         type: kind === 'question' ? 'QUESTION' : 'MEMO',
         contenu: value,
       });

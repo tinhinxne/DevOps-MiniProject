@@ -15,17 +15,18 @@ import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { NotifBell } from '../../../components/NotifBell'
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-
-import { colors, spacing } from '@/theme';
 import {
   addMedecin,
   ApiError,
-  getMedical,
   removeMedecin,
   saveMedical,
   type HabitudesRepas,
   type Medecin,
 } from '@/utils/api';
+import { getMedicalAvecRepli, saveMedicalAvecRepli, addMedecinAvecRepli, removeMedecinAvecRepli } from '@/db/sync';
+
+import { colors, spacing } from '@/theme';
+
 import { SubPageHeader } from '../../../components/SubPageHeader';
 import {
   filtrerTexte,
@@ -154,7 +155,7 @@ export default function MedicalProfileScreen() {
 
     (async () => {
       try {
-        const p = await getMedical(personId);
+        const p = await getMedicalAvecRepli(personId);
         if (!active) return;
 
         const m = parseMaladies(p.maladies_chroniques);
@@ -205,7 +206,7 @@ export default function MedicalProfileScreen() {
 
     setDocBusy(true);
     try {
-      const d = await addMedecin(docName.trim(), docSpec.trim(), personId);
+      const d = await addMedecinAvecRepli(docName.trim(), docSpec.trim(), personId);
       setDoctors((prev) => [...prev, d]);
       setDocName('');
       setDocSpec('');
@@ -217,10 +218,10 @@ export default function MedicalProfileScreen() {
     }
   };
 
-  const removeDoctor = async (id: string) => {
+   const removeDoctor = async (doc: Medecin) => {
     try {
-      await removeMedecin(id, personId);
-      setDoctors((prev) => prev.filter((d) => d.id !== id));
+      await removeMedecinAvecRepli(doc, personId);
+      setDoctors((prev) => prev.filter((d) => d.id !== doc.id));
     } catch (e) {
       notify('Erreur', errMessage(e, 'Suppression impossible.'));
     }
@@ -252,7 +253,7 @@ export default function MedicalProfileScreen() {
 
     setSaving(true);
     try {
-      await saveMedical(
+      await saveMedicalAvecRepli(
         {
           maladies_chroniques: buildMaladies(selected, other),
           allergies: allergies.trim() || null,
@@ -264,7 +265,9 @@ export default function MedicalProfileScreen() {
         router.back()
       );
     } catch (e) {
-      notify('Erreur', errMessage(e, 'Enregistrement impossible.'));
+      notify('Erreur', e instanceof ApiError && e.status === 0
+  ? 'Connexion requise pour modifier le profil médical.'
+  : errMessage(e, 'Enregistrement impossible.'));
     } finally {
       setSaving(false);
     }
@@ -308,11 +311,11 @@ export default function MedicalProfileScreen() {
               <View style={styles.bannerIcon}>
                 <Ionicons name="lock-closed-outline" size={16} color={colors.logoBlue} />
               </View>
-              <Text style={styles.bannerText}>
-                {isAidantView
-                  ? `Informations médicales de ${personName ?? 'cette personne'}. Elles restent privées et ne sont visibles que par vous et ${personName ?? 'cette personne'}.`
-                  : 'Facultatif. Ces informations restent privées et ne sont pas partagées avec votre aidante.'}
-              </Text>
+            <Text style={styles.bannerText}>
+  {isAidantView
+    ? `Informations médicales de ${personName ?? 'cette personne'}. Elles sont visibles par ${personName ?? 'cette personne'} et ses aidants.`
+    : 'Facultatif. Ces informations sont visibles par vous et vos aidants.'}
+</Text>
             </View>
 
             {/* Maladies chroniques */}
@@ -379,7 +382,7 @@ export default function MedicalProfileScreen() {
                   </View>
                   <Pressable
                     hitSlop={8}
-                    onPress={() => removeDoctor(d.id)}
+                    onPress={() => removeDoctor(d)}
                     accessibilityLabel="Supprimer ce médecin">
                     <Ionicons name="trash-outline" size={18} color="#DC2626" />
                   </Pressable>

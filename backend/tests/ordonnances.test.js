@@ -170,7 +170,8 @@ describe('POST /ordonnances : création', () => {
     expect(res.body.ordonnance).toEqual(sortie);
 
     const [, params] = appel(client, 'INSERT INTO ordonnance');
-    const [patientId, emission, expiration, fichier, titre, note, medecinId] = params;
+
+    const [, patientId, emission, expiration, fichier, titre, note, medecinId] = params;
     expect([patientId, emission, expiration, titre, note, medecinId]).toEqual([
       3, '2026-12-01', '2027-01-01', 'Bilan annuel', 'à renouveler', MEDECIN,
     ]);
@@ -189,7 +190,7 @@ describe('POST /ordonnances : création', () => {
     const res = await creer({ ...valide, imageBase64: `data:image/jpeg;base64,${JPG.toString('base64')}` });
 
     expect(res.status).toBe(201);
-    const fichier = appel(client, 'INSERT INTO ordonnance')[1][3];
+    const fichier = appel(client, 'INSERT INTO ordonnance')[1][4];
     expect(fichier).toMatch(/\.jpg$/);
     expect(fs.readFileSync(path.join(DOSSIER, fichier))).toEqual(JPG);
   });
@@ -203,13 +204,13 @@ describe('POST /ordonnances : création', () => {
 
     await creer(valide);
     let [, params] = appel(client, 'INSERT INTO ordonnance');
-    expect([params[1], params[2], params[4], params[5]]).toEqual([null, null, null, null]);
+    expect([params[2], params[3], params[5], params[6]]).toEqual([null, null, null, null]);
 
     client.query.mockClear();
     await creer({ ...valide, titre: 't'.repeat(150), note: 'n'.repeat(600) });
     [, params] = appel(client, 'INSERT INTO ordonnance');
-    expect(params[4]).toHaveLength(100);
-    expect(params[5]).toHaveLength(500);
+    expect(params[5]).toHaveLength(100);
+    expect(params[6]).toHaveLength(500);
   });
 
   it('404 PATIENT_INTROUVABLE si l’identifiant du patient est invalide', async () => {

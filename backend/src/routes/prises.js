@@ -199,6 +199,11 @@ router.get('/historique', async (req, res) => {
                   (t.date_debut + (COALESCE(t.duree_jours, 1) - 1))::timestamp,
                   interval '1 day') AS j
           WHERE t.patient_id = $1
+            AND (j::date - t.date_debut) % (CASE t.frequence
+                  WHEN '1 jour sur 2' THEN 2
+                  WHEN 'Chaque semaine' THEN 7
+                  ELSE 1
+                END) = 0
        )
        SELECT CASE
                 WHEN p.statut IN ('PRIS', 'OUBLIE') THEN p.statut::text

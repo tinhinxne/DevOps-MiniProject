@@ -6,6 +6,7 @@ import { Card } from '../../components';
 import { colors, fontSize, radius, spacing } from '../../theme';
 import { bilanPrises } from '../../utils/prises';
 import type { PriseBilan } from '../../utils/prises';
+import { avecRepli, lireBilanLocal } from '@/db/sync';
 
 type Vue = 'semaine' | 'mois' | 'annee';
 type Compte = { pris: number; oublie: number; reporte: number };
@@ -102,7 +103,10 @@ export function HistoriquePrises({ patientId, onChoisirJour }: Props) {
     let actif = true;
     const [d, f] = bornes(vue, ref);
     const c = `${vue}:${d.getTime()}`;
-    bilanPrises(patientId, d, f)
+   avecRepli(
+     () => bilanPrises(patientId, d, f),
+      () => lireBilanLocal(patientId, d, f),
+    )
       .then((prises) => {
         if (actif) setResultat({ cle: c, prises, erreur: null });
       })

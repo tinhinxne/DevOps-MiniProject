@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-// import { useState } from 'react';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import {
   KeyboardAvoidingView,
@@ -11,27 +11,15 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { getMedicalAvecRepli } from '@/db/sync';
 import { Button, DateTimeField, Input } from '../../components';
 import { colors, fontSize, radius, spacing } from '../../theme';
+import { ApiError, creerTraitement } from '../../utils/api';
 import { formatTime } from '../../utils/datetime';
-import { useLocalSearchParams, useRouter } from 'expo-router';
-// import {
-  
-//   FORMES,
-//   FREQUENCES,
-//   getHabitMoments,
-//   Moment,
-// } from './mock';
-
-import { FORMES, FREQUENCES } from './constants';
-
-import { SelectField } from './SelectField';
-// import { creerTraitement } from '../../utils/api';
-// import { momentDepuisLabel, ymd } from '../../utils/traitement';
-
-import { creerTraitement, listerHabitudes } from '../../utils/api';
 import { momentDepuisLabel, momentsDepuisHabitudes, Moment, ymd } from '../../utils/traitement';
-
+import { FORMES, FREQUENCES } from './constants';
+import { SelectField } from './SelectField';
 
 
 const DEFAULT_CUSTOM_TIME = new Date(2000, 0, 1, 15, 30);
@@ -61,27 +49,25 @@ export function SaisieManuelleScreen() {
   const [boites, setBoites] = useState('1');
 const [parBoite, setParBoite] = useState('');
   const [error, setError] = useState('');
-
-
-
-
-
-
-    useEffect(() => {
+  useEffect(() => {
     let actif = true;
-    listerHabitudes()
-      .then((h) => momentsDepuisHabitudes(h))
-      .catch(() => momentsDepuisHabitudes(null)) // réseau KO : heures par défaut
+   
+    getMedicalAvecRepli(patientId)
+      .then((p) => momentsDepuisHabitudes(p.habitudes))
+      .catch(() => momentsDepuisHabitudes(null)) // échec : heures par défaut
       .then((base) => {
         if (!actif) return;
-        // on garde les heures « Perso » que l'utilisateur aurait déjà ajoutées
-        setMoments((courants) => [...base, ...courants.filter((m) => m.id.startsWith('perso-'))]);
+        // on garde les heures « Perso » déjà ajoutées, sans doublon
+        setMoments((cur) => [
+          ...base,
+          ...cur.filter((m) => m.id.startsWith('perso-') && !base.some((b) => b.time === m.time)),
+        ]);
         setChargementMoments(false);
       });
     return () => {
       actif = false;
     };
-  }, []);
+  }, [patientId]);
 
 
 
@@ -146,7 +132,11 @@ const stockRestant = unites > 0 ? (parseInt(boites, 10) || 1) * unites : undefin
       });
       router.replace('/ordonnances');
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Erreur inconnue');
+      setError(
+       e instanceof ApiError && e.code === 'RESEAU'
+          ? 'Connexion requise pour ajouter un traitement. Réessaie quand tu as du réseau.'
+          : e instanceof Error ? e.message : 'Erreur inconnue',
+      );
     } finally {
       setSaving(false);
     }

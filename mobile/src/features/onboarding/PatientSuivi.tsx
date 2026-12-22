@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { getPatientsSuivisAvecRepli } from '@/db/sync';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -7,7 +8,6 @@ import { Button, Card, Input } from '../../components';
 import { colors, fontSize, radius, spacing } from '../../theme';
 import {
   addPatientsSuivis,
-  getPatientsSuivis,
   LIENS,
   setSelectedPatient,
   type Lien,
@@ -36,7 +36,7 @@ export function PatientSuivi() {
   const canSubmit = firstName.trim().length > 0 && lastName.trim().length > 0;
 
   useEffect(() => {
-    getPatientsSuivis()
+    getPatientsSuivisAvecRepli()
       .then((list) => {
         setPatients(list);
         setShowForm(list.length === 0);

@@ -3,14 +3,13 @@ import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Button, DateTimeField, Input } from '../../components';
 import { colors, fontSize, radius, spacing } from '../../theme';
+import type { Medecin, RendezVousApi } from '../../utils/api';
 import {
-  creerNote,
-creerRendezVous,
-  listerMedecins,
-  listerRendezVous,
-  type Medecin,
-  type RendezVousApi,
-} from '../../utils/api';
+  creerNoteAvecRepli,
+  creerRendezVousAvecRepli,
+  listerMedecinsAvecRepli,
+  listerRendezVousAvecRepli,
+} from '@/db/sync';
 import { filtrerTexte, validerTexte } from '../../utils/validation';
 
 import { formatShortDate, formatTime } from '../../utils/datetime';
@@ -81,7 +80,7 @@ export function RendezVousTab(_props: Props) {
   const [now, setNow] = useState(() => new Date());
 
   const charger = () =>
-  listerRendezVous()
+  listerRendezVousAvecRepli()
     .then((list) => {
       // On n'affiche que les rdv à venir. Les passés restent en base.
       const aVenir = list.map(toItem).filter((i) => !i.passe);
@@ -91,7 +90,7 @@ export function RendezVousTab(_props: Props) {
 
   // Médecins déjà enregistrés pour ce patient (les mêmes que dans Ordonnances)
   const chargerMedecins = () =>
-    listerMedecins()
+    listerMedecinsAvecRepli()
       .then((l) => {
         setMedecins(l);
         setNouveauMed(l.length === 0); // aucun médecin -> saisie directe
@@ -209,7 +208,7 @@ export function RendezVousTab(_props: Props) {
     setSaving(true);
     try {
     // Médecin existant : le serveur le retrouve par son nom. Nouveau : le serveur le crée.
-      const created = await creerRendezVous({
+      const created = await creerRendezVousAvecRepli({
         dateRdv: quand.toISOString(),
         medecin: nouveauMed ? medNom.trim() : medChoisi!.nom,
         specialite: (nouveauMed ? medSpec.trim() : medChoisi!.specialite) || undefined,
@@ -233,7 +232,7 @@ export function RendezVousTab(_props: Props) {
       let questionsOk = true;
       for (const contenu of lignes) {
         try {
-          await creerNote({ type: 'QUESTION', contenu, rendezVousId: created.id });
+          await creerNoteAvecRepli({ type: 'QUESTION', contenu, rendezVousId: created.id });
         } catch {
           questionsOk = false;
         }

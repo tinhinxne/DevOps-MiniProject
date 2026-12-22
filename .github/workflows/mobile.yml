@@ -18,14 +18,14 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24.14.0
           cache: npm
           cache-dependency-path: mobile/package-lock.json
 
       - run: npm ci
       - run: npm run lint
       - run: npx tsc --noEmit
-      - run: npm test -- --ci
+      - run: npm test -- --ci --coverage
 
   eas-build:
     needs: mobile
@@ -52,7 +52,7 @@ jobs:
       - if: steps.token.outputs.present == 'true'
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24.14.0
           cache: npm
           cache-dependency-path: mobile/package-lock.json
 

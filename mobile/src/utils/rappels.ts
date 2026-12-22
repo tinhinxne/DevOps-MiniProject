@@ -2,8 +2,9 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 
-import { getMode, getSelectedPatient, listerRendezVous, listerTraitementsRappels } from './api';
+import { getMode, getSelectedPatient, listerTraitementsRappels } from './api';
 import type { TraitementApi, TraitementRappelApi } from './api';
+import { listerRendezVousAvecRepli } from '@/db/sync';
 
 // ---------------------------------------------------------------------
 //  Réglages (écran Notifications) + statuts des prises, stockés sur le téléphone
@@ -106,6 +107,9 @@ export function dosesDuJour(traitements: TraitementApi[], jour: Date): Dose[] {
       const fin = new Date(debut);
       fin.setDate(fin.getDate() + (t.dureeJours ?? 1) - 1);
       if (d0 < debut || d0 > fin) return [];
+            const ecart = Math.round((d0.getTime() - debut.getTime()) / 86400000);
+      if (t.frequence === '1 jour sur 2' && ecart % 2 !== 0) return [];
+      if (t.frequence === 'Chaque semaine' && ecart % 7 !== 0) return [];
 
       return t.rappels.map((r): Dose => {
         const [h, m] = r.heure.split(':').map(Number);
@@ -365,7 +369,7 @@ export function planifierRdvRappels(rdvs: RdvRappel[]) {
 // Pour l'écran d'accueil : recharge les rdv et replanifie
 export async function replanifierRdv() {
   try {
-    await planifierRdvRappels(await listerRendezVous());
+    await planifierRdvRappels(await listerRendezVousAvecRepli());
   } catch {
     // serveur injoignable : on ne touche à rien
   }
