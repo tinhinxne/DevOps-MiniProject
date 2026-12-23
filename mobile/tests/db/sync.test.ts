@@ -43,7 +43,9 @@ import { SCHEMA } from '@/db/schema';
 import * as api from '@/utils/api';
 import {
   cocherNoteLocale,
+  compterNonEnvoyees,
   creerNoteLocale,
+  lireNotesLocal,
   pousserEnAttente,
   supprimerNoteLocale,
 } from '@/db/sync';
@@ -176,5 +178,22 @@ describe('pousserEnAttente', () => {
     m.supprimerNote.mockRejectedValue(new ApiError('absent', 404));
     await pousserEnAttente();
     expect(ops()).toEqual([]);
+  });
+});
+
+describe('lecture hors ligne', () => {
+  it('une note créée hors ligne est lisible en local', async () => {
+    await creerNoteLocale({ type: 'MEMO', contenu: 'hors ligne' });
+    await flush();
+
+    const notes = await lireNotesLocal('p1');
+    expect(notes).toHaveLength(1);
+  });
+
+  it('compte les actions non envoyées', async () => {
+    await creerNoteLocale({ type: 'MEMO', contenu: 'x' });
+    await flush();
+
+    expect(await compterNonEnvoyees()).toBeGreaterThan(0);
   });
 });
