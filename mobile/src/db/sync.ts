@@ -24,7 +24,7 @@ import {
   creerRendezVous,
   supprimerNote,
   listerOrdonnances,getMedical,
-  creerTraitement,addMedecin, removeMedecin, saveMedical,creerOrdonnance
+  creerTraitement,addMedecin, removeMedecin, saveMedical,creerOrdonnance,posterMessageAidant
 } from '@/utils/api';
 
 import type { Patient, MedicalProfile,OrdonnanceApi,Medecin, NoteApi, RendezVousApi, TraitementApi,MedicalUpdate } from '@/utils/api';
@@ -1380,4 +1380,28 @@ export async function creerOrdonnanceAvecRepli(b: {
 export async function lireOrdonnancesEnAttente(patientId: string) {
   const ids = new Set(await idsEnAttente(await openDb(), 'ordonnance'));
   return (await lireOrdonnancesLocal(patientId)).filter((o) => ids.has(o.id));
+}
+export async function envoyerMessageAidant(contenu: string): Promise<'envoye' | 'attente' | 'refuse'> {
+  const session = await getSession();
+  if (!session) throw new Error('Aucune session');
+  const db = await openDb();
+  const id = newId();
+  await db.withTransactionAsync(async () => {
+    await db.runAsync(
+      'INSERT INTO message_aidant (id, utilisateur_id, contenu) VALUES (?,?,?)',
+      [id, session.userId, contenu]);
+    await empiler(db, session.userId, 'message', id, 'CREATE');
+  });
+  await pousserEnAttente();
+  const op = await db.getFirstAsync<{ etat: string }>(
+    "SELECT etat FROM operation_sync WHERE entite = 'message' AND entite_id = ?", [id]);
+  if (!op) return 'envoye';
+  return op.etat === 'ERREUR' ? 'refuse' : 'attente';
+}
+
+export async function compterMessagesEnAttente(): Promise<number> {
+  const db = await openDb();
+  const r = await db.getFirstAsync<{ n: number }>(
+    "SELECT count(*) AS n FROM operation_sync WHERE entite = 'message' AND etat = 'EN_ATTENTE'");
+  return r?.n ?? 0;
 }

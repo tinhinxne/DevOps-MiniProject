@@ -56,6 +56,7 @@ export default function CaregiverScreen() {
 
   return (
     <ScrollView
+    keyboardShouldPersistTaps="handled"
       style={styles.root}
       contentContainerStyle={[
         styles.content,
@@ -107,7 +108,6 @@ export default function CaregiverScreen() {
         </View>
         <Stepper value={threshold} min={1} max={10} onChange={setThreshold} />
       </View>
-
       {/* Actions en bas d'écran */}
       <View style={styles.spacer} />
 

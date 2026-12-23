@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -16,7 +16,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { colors, spacing } from '@/theme';
-import { ApiError } from '@/utils/api';
+import { ApiError, getPartage, setPartage } from '@/utils/api';
 import { changerMotDePasse, preparerExportPdf, telechargerMesDonnees } from '@/utils/compte';
 import { messageErreurExport, partagerTexte, partagerUri } from '@/utils/partage';
 import { SubPageHeader } from '../../../components/SubPageHeader';
@@ -32,9 +32,23 @@ export default function PrivacyScreen() {
   const [next, setNext] = useState('');
   const [confirm, setConfirm] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [sharing, setSharing] = useState(true);
+    const [sharing, setSharing] = useState<boolean | null>(null); // null = pas encore chargé
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState(false);
+    useEffect(() => {
+    getPartage().then(setSharing).catch(() => setSharing(null));
+  }, []);
+
+  const onToggleSharing = async (valeur: boolean) => {
+    const avant = sharing;
+    setSharing(valeur);
+    try {
+      await setPartage(valeur);
+    } catch (e) {
+      setSharing(avant);
+      Alert.alert('Partage non modifié', e instanceof ApiError ? e.message : 'Réessayez plus tard.');
+    }
+  };
 
   const onUpdatePassword = async () => {
     if (saving) return;
@@ -99,7 +113,7 @@ export default function PrivacyScreen() {
     ]);
   };
 
-  const onDeleteAccount = () => {
+    const onDeleteAccount = () => {
     Alert.alert(
       'Supprimer mon compte',
       'Toutes vos données seront supprimées définitivement. Cette action est irréversible.',
@@ -190,13 +204,14 @@ export default function PrivacyScreen() {
               <Ionicons name="heart-outline" size={18} color={colors.logoBlue} />
             </View>
             <View style={styles.rowText}>
+                        
               <Text style={styles.rowTitle}>Partage avec mon aidante</Text>
-              {/* TODO : remplacer "Sophie" par profile.caregiver.name */}
-              <Text style={styles.rowSub}>Sophie voit mes prises (lecture seule)</Text>
+              <Text style={styles.rowSub}>Alertes et messages envoyés par e-mail</Text>
             </View>
             <Switch
-              value={sharing}
-              onValueChange={setSharing}
+              value={sharing ?? false}
+              disabled={sharing === null}
+              onValueChange={onToggleSharing}
               trackColor={{ false: '#94A3B8', true: colors.logoBlue }}
               thumbColor="#FFFFFF"
             />

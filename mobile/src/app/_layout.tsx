@@ -6,9 +6,11 @@ import { initNotifications } from '../utils/rappels';
 import { demarrerSync } from '@/db/sync';
 import { ApiError, getMyProfile, getSelectedPatient, getSession } from '@/utils/api';
 import * as SecureStore from '@/utils/secureStore';
+import { demarrerInvitations } from '@/db/invitations';
 
 
 export default function RootLayout() {
+  useEffect(() => demarrerInvitations(), []);
   const router = useRouter();
   const navigationState = useRootNavigationState();
   const started = useRef(false);
