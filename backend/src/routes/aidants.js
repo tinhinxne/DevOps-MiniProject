@@ -242,6 +242,97 @@ router.post('/invitations/:token/reponse', async (req, res) => {
     return res.status(500).send(page('<p>Erreur serveur, réessayez plus tard.</p>'));
   }
 });
+// À coller dans backend/src/routes/aidants.js, AVANT « module.exports = router; »
+const { sendMail } = require('../lib/mailer');
+
+// Interrupteur « Partage avec l'aidant »
+router.get('/partage', requireAuth, async (req, res) => {
+  try {
+    const { rows } = await pool.query(
+      'SELECT partage_proches FROM parametre_notif WHERE utilisateur_id = $1', [req.userId]);
+    return res.json({ partage: rows[0]?.partage_proches ?? false });
+  } catch (err) {
+    req.log.error({ err }, 'lecture partage');
+    return fail(res, 500, 'ERREUR_SERVEUR', 'Erreur serveur');
+  }
+});
+
+router.put('/partage', requireAuth, async (req, res) => {
+  const { partage } = req.body || {};
+  if (typeof partage !== 'boolean') return fail(res, 400, 'VALEUR_INVALIDE', 'partage doit être vrai ou faux');
+  try {
+    await pool.query(
+      `INSERT INTO parametre_notif (utilisateur_id, partage_proches) VALUES ($1, $2)
+       ON CONFLICT (utilisateur_id) DO UPDATE SET partage_proches = EXCLUDED.partage_proches`,
+      [req.userId, partage]);
+    return res.json({ partage });
+  } catch (err) {
+    req.log.error({ err }, 'écriture partage');
+    return fail(res, 500, 'ERREUR_SERVEUR', 'Erreur serveur');
+  }
+});
+
+// Message du patient à ses aidants. { id (UUID créé par l'appli), contenu }
+router.post('/messages', requireAuth, invitationLimiter, async (req, res) => {
+  const { id, contenu } = req.body || {};
+  const texte = String(contenu ?? '').trim();
+  if (!UUID_REGEX.test(id) || !texte || texte.length > 2000) {
+    return fail(res, 400, 'MESSAGE_INVALIDE', 'Message vide ou trop long');
+  }
+  let client;
+  try {
+    client = await pool.connect();
+    await client.query('BEGIN');
+    const stop = async (status, code, error) => {
+      await client.query('ROLLBACK');
+      return fail(res, status, code, error);
+    };
+
+    const { rows } = await client.query(
+      `SELECT p.id AS patient_id, u.prenom, u.email, pn.partage_proches
+         FROM patient p
+         JOIN utilisateur u ON u.id = p.utilisateur_id
+         LEFT JOIN parametre_notif pn ON pn.utilisateur_id = u.id
+        WHERE p.utilisateur_id = $1`, [req.userId]);
+    const moi = rows[0];
+    if (!moi) return await stop(404, 'PATIENT_INTROUVABLE', 'Espace patient introuvable');
+    if (!moi.partage_proches) return await stop(409, 'PARTAGE_DESACTIVE', 'Le partage est désactivé');
+
+    const aidants = await client.query(
+      `SELECT contact FROM proche_notifie
+        WHERE patient_id = $1 AND canal = 'EMAIL' AND statut = 'ACCEPTE'`, [moi.patient_id]);
+    if (!aidants.rowCount) return await stop(409, 'AUCUN_AIDANT', 'Aucun aidant n’a accepté');
+
+    // Même id déjà traité : on ne renvoie pas l'e-mail
+    const ins = await client.query(
+      `INSERT INTO message_aidant (id, patient_id, contenu) VALUES ($1, $2, $3)
+       ON CONFLICT (id) DO NOTHING`, [id, moi.patient_id, texte]);
+    if (!ins.rowCount) {
+      await client.query('ROLLBACK');
+      return res.json({ envoye: true });
+    }
+
+    try {
+      await sendMail({
+        bcc: aidants.rows.map((a) => a.contact),
+        replyTo: moi.email,
+        subject: `Message de ${moi.prenom}`,
+        text: texte,
+      });
+    } catch (err) {
+      req.log.error({ err }, 'envoi message aidant');
+      return await stop(502, 'ENVOI_ECHOUE', "Impossible d'envoyer l'e-mail");
+    }
+    await client.query('COMMIT');
+    return res.status(201).json({ envoye: true });
+  } catch (err) {
+    await client?.query('ROLLBACK').catch(() => {});
+    req.log.error({ err }, 'message aidant');
+    return fail(res, 500, 'ERREUR_SERVEUR', 'Erreur serveur');
+  } finally {
+    client?.release();
+  }
+});
 
 
 // Mes aidants + mon seuil

@@ -86,6 +86,7 @@ const onRemove = (a: Aidant) => {
 
   return (
     <ScrollView
+    keyboardShouldPersistTaps="handled"
       style={styles.root}
       contentContainerStyle={[
         styles.content,
@@ -147,7 +148,6 @@ const onRemove = (a: Aidant) => {
         </View>
         <Stepper value={threshold} min={1} max={10} onChange={onThreshold} />
       </View>
-
       {/* Actions en bas d'écran */}
       <View style={styles.spacer} />
 

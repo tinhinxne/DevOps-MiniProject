@@ -1,4 +1,6 @@
+
 import { useState, useEffect } from 'react';
+
 import {
   ActivityIndicator,
   Alert,
@@ -15,8 +17,12 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, spacing } from '@/theme';
-import { ApiError, logout } from '@/utils/api';
+
+import { ApiError, getPartage, setPartage ,logout } from '@/utils/api';
+
+
 import { changerMotDePasse, preparerExportPdf, supprimerCompte, telechargerMesDonnees } from '@/utils/compte';
+
 import { messageErreurExport, partagerTexte, partagerUri } from '@/utils/partage';
 import { SubPageHeader } from '../../../components/SubPageHeader';
 import { getAidants } from '@/utils/compte';
@@ -37,9 +43,23 @@ export default function PrivacyScreen() {
   const [next, setNext] = useState('');
   const [confirm, setConfirm] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [sharing, setSharing] = useState(true);
+    const [sharing, setSharing] = useState<boolean | null>(null); // null = pas encore chargé
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState(false);
+    useEffect(() => {
+    getPartage().then(setSharing).catch(() => setSharing(null));
+  }, []);
+
+  const onToggleSharing = async (valeur: boolean) => {
+    const avant = sharing;
+    setSharing(valeur);
+    try {
+      await setPartage(valeur);
+    } catch (e) {
+      setSharing(avant);
+      Alert.alert('Partage non modifié', e instanceof ApiError ? e.message : 'Réessayez plus tard.');
+    }
+  };
 
   const onUpdatePassword = async () => {
     if (saving) return;
@@ -104,6 +124,9 @@ export default function PrivacyScreen() {
     ]);
   };
 
+
+    
+
   const supprimer = async () => {
   try {
     await supprimerCompte();
@@ -139,6 +162,7 @@ const [aidant, setAidant] = useState<string | null>(null);
 useEffect(() => {
   getAidants().then((d) => setAidant(d.aidants[0]?.prenom ?? null)).catch(() => {});
 }, []);
+
 
 
 
@@ -216,12 +240,18 @@ useEffect(() => {
               <Ionicons name="heart-outline" size={18} color={colors.logoBlue} />
             </View>
             <View style={styles.rowText}>
+                        
               <Text style={styles.rowTitle}>Partage avec mon aidante</Text>
+
+              <Text style={styles.rowSub}>Alertes et messages envoyés par e-mail</Text>
+
               <Text style={styles.rowSub}>{aidant ? `${aidant} reçoit mes alertes d'oubli` : 'Aucun aidant'}</Text>
+
             </View>
             <Switch
-              value={sharing}
-              onValueChange={setSharing}
+              value={sharing ?? false}
+              disabled={sharing === null}
+              onValueChange={onToggleSharing}
               trackColor={{ false: '#94A3B8', true: colors.logoBlue }}
               thumbColor="#FFFFFF"
             />

@@ -16,7 +16,8 @@ import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { colors, spacing } from '@/theme';
-import { ApiError, inviteAidant } from '@/utils/api';
+import { ApiError } from '@/utils/api';
+import { inviterAidantAvecRepli } from '@/db/invitations';
 
 import { filtrerLettres, validerEmail, validerNom } from '@/utils/validation';
 
@@ -63,7 +64,7 @@ export default function InviteCaregiverScreen() {
     const prenom = firstName.trim();
     const contact = email.trim().toLowerCase();
     const lien = otherRelation.trim() || relation;
-const erreur =
+    const erreur =
       validerNom(prenom, 'Prénom') ||
       validerEmail(contact) ||
       (otherRelation.trim() ? validerNom(otherRelation, 'Lien') : null);
@@ -72,19 +73,26 @@ const erreur =
       return;
     }
 
-
     setSending(true);
     try {
-      await inviteAidant({
+      const resultat = await inviterAidantAvecRepli({
         prenom,
         contact,
         canal: 'EMAIL',
         lien,
         seuil_oublis: threshold,
       });
-      notify('Invitation envoyée', `${prenom} va recevoir un e-mail d’invitation.`, () =>
-        router.back(),
-      );
+      if (resultat === 'attente') {
+        notify(
+          'Invitation enregistrée',
+          'Elle partira automatiquement au retour du réseau.',
+          () => router.back(),
+        );
+      } else {
+        notify('Invitation envoyée', `${prenom} va recevoir un e-mail d’invitation.`, () =>
+          router.back(),
+        );
+      }
     } catch (e) {
       if (e instanceof ApiError && e.code === 'AIDANT_DEJA_INVITE') {
         setError('Cette personne a déjà été invitée.');
@@ -133,9 +141,7 @@ const erreur =
             <TextInput
               style={styles.input}
               value={firstName}
-            onChangeText={(t) => setFirstName(filtrerLettres(t))}
-
-
+              onChangeText={(t) => setFirstName(filtrerLettres(t))}
               autoCapitalize="words"
               placeholder="Prénom"
               placeholderTextColor="#94A3B8"
@@ -183,8 +189,6 @@ const erreur =
                 style={[styles.input, styles.otherInput]}
                 value={otherRelation}
                 onChangeText={(t) => setOtherRelation(filtrerLettres(t))}
-
-
                 placeholder="Précisez"
                 placeholderTextColor="#94A3B8"
               />

@@ -599,4 +599,16 @@ export async function resetPassword(identifiant: string, code: string, password:
     body: JSON.stringify({ identifiant, code, password }),
   });
 }
-
+export async function getPartage(): Promise<boolean> {
+  return (await apiFetch('/aidants/partage', { headers: await authHeaders() })).partage;
+}
+export async function setPartage(partage: boolean): Promise<void> {
+  await apiFetch('/aidants/partage', {
+    method: 'PUT', headers: await authHeaders(), body: JSON.stringify({ partage }),
+  });
+}
+export async function posterMessageAidant(id: string, contenu: string): Promise<void> {
+  await apiFetch('/aidants/messages', {
+    method: 'POST', headers: await authHeaders(), body: JSON.stringify({ id, contenu }),
+  });
+}
