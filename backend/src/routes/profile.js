@@ -10,14 +10,14 @@ const {
   validerDateNaissance,
 } = require('../lib/validation');
 
-
-
-
 const { exportLimiter } = require('../middleware/rateLimit');
 const { exporterUtilisateur } = require('../lib/export');
 const router = express.Router();
 router.use(requireAuth);
 
+const fs = require('fs/promises');
+const path = require('path');
+const UPLOAD_DIR = process.env.UPLOAD_DIR || path.join(__dirname, '../../uploads/ordonnances');
 const fail = (res, status, code, error) => res.status(status).json({ code, error });
 async function readProfile(db, userId) {
   const { rows } = await db.query(
@@ -103,5 +103,49 @@ router.put('/', async (req, res) => {
     client.release();
   }
 });
+
+// DELETE /profile : supprime définitivement mon compte
+router.delete('/', async (req, res) => {
+  let client;
+  try {
+    client = await pool.connect();
+    await client.query('BEGIN');
+
+    // Ma fiche patient + les proches sans compte que je suis le seul à accompagner
+    const { rows: fiches } = await client.query(
+      `SELECT p.id FROM patient p
+        WHERE p.utilisateur_id = $1
+           OR (p.utilisateur_id IS NULL
+               AND EXISTS (SELECT 1 FROM accompagnement a
+                            WHERE a.patient_id = p.id AND a.utilisateur_id = $1)
+               AND NOT EXISTS (SELECT 1 FROM accompagnement a
+                            WHERE a.patient_id = p.id AND a.utilisateur_id <> $1))`,
+      [req.userId]
+    );
+    const ids = fiches.map((f) => f.id);
+
+    // Noter les photos avant que la cascade efface les ordonnances
+    const { rows: photos } = await client.query(
+      'SELECT photo_url FROM ordonnance WHERE patient_id = ANY($1::uuid[])',
+      [ids]
+    );
+
+    await client.query('DELETE FROM patient WHERE id = ANY($1::uuid[])', [ids]);
+    await client.query('DELETE FROM utilisateur WHERE id = $1', [req.userId]);
+    await client.query('COMMIT');
+
+    for (const { photo_url } of photos) {
+      if (photo_url) await fs.unlink(path.join(UPLOAD_DIR, photo_url)).catch(() => {});
+    }
+    res.status(204).end();
+  } catch (err) {
+    await client?.query('ROLLBACK').catch(() => {});
+    console.error('delete account error:', err.message);
+    fail(res, 500, 'ERREUR_SERVEUR', 'Erreur serveur');
+  } finally {
+    client?.release();
+  }
+});
+
 
 module.exports = router;

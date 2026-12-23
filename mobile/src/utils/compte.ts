@@ -39,3 +39,19 @@ export async function preparerExportPdf(): Promise<{ nom: string; html: string }
   const data = await chargerMesDonnees();
   return { nom: `meditrack-export-${jourExport(data)}.pdf`, html: exportDonneesHtml(data) };
 }
+
+export async function supprimerCompte(): Promise<void> {
+  await apiFetch('/profile', { method: 'DELETE', headers: await authHeaders() });
+}
+
+export type Aidant = { id: string; prenom: string; canal: string; relation: string | null; statut: string };
+
+export async function getAidants(): Promise<{ aidants: Aidant[]; seuil: number }> {
+  return apiFetch('/aidants', { headers: await authHeaders() });
+}
+export async function changerSeuil(seuil: number) {
+  await apiFetch('/aidants/seuil', { method: 'PUT', headers: await authHeaders(), body: JSON.stringify({ seuil }) });
+}
+export async function retirerAidant(id: string) {
+  await apiFetch(`/aidants/${id}`, { method: 'DELETE', headers: await authHeaders() });
+}
