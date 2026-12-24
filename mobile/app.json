@@ -41,8 +41,7 @@
       "@react-native-community/datetimepicker",
       "expo-secure-store",
       "expo-notifications",
-      "expo-image",
-      "expo-sharing"
+      "expo-image"
     ],
     "experiments": {
       "typedRoutes": true,
@@ -55,9 +54,8 @@
         }
       },
       "eas": {
-        "projectId": "e7ada34e-fd5c-433c-a5e6-22d2ddb120c3"
+        "projectId": "34d1ea0e-3850-4478-9e92-b1368144df56"
       }
-    },
-    "owner": "softyynnn"
+    }
   }
 }

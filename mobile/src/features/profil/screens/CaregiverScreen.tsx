@@ -1,10 +1,10 @@
-import {useCallback, useState } from 'react';
-import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useState } from 'react';
+import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useRouter } from 'expo-router';
 import type { Href } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { changerSeuil, getAidants, retirerAidant, type Aidant } from '@/utils/compte';
+
 import { colors, spacing } from '@/theme';
 import { SubPageHeader } from '../../../components/SubPageHeader';
 import { Stepper } from '../../../components/Stepper';
@@ -32,61 +32,30 @@ function getInitials(name: string) {
 export default function CaregiverScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-const [aidants, setAidants] = useState<Aidant[]>([]);
-const [threshold, setThreshold] = useState(3);
 
-const erreur = (e: unknown) => {
-  const msg = e instanceof Error ? e.message : 'Réessayez.';
-  if (Platform.OS === 'web') window.alert(msg);
-  else Alert.alert('Erreur', msg);
-};
+  // TODO : remplacer par profile.caregiver (nom, lien, statut de l'invitation, seuil d'oublis)
+  const caregiver = { name: 'rania belarbi', relation: 'Sœur', accepted: true };
+  const [threshold, setThreshold] = useState(3);
 
-const charger = useCallback(async () => {
-  try {
-    const data = await getAidants();
-    setAidants(data.aidants);
-    setThreshold(data.seuil);
-  } catch (e) {
-    erreur(e);
-  }
-}, []);
-
-useFocusEffect(useCallback(() => { charger(); }, [charger]));
-
-const onThreshold = async (v: number) => {
-  setThreshold(v);
-  try {
-    await changerSeuil(v);
-  } catch (e) {
-    erreur(e);
-    charger();
-  }
-};
-
-const onRemove = (a: Aidant) => {
-  const supprimer = async () => {
-    try {
-      await retirerAidant(a.id);
-      await charger();
-    } catch (e) {
-      erreur(e);
-    }
+  const onRemove = () => {
+    Alert.alert(
+      'Retirer mon aidante',
+      `${caregiver.name} ne recevra plus vos alertes.`,
+      [
+        { text: 'Annuler', style: 'cancel' },
+        {
+          text: 'Retirer',
+          style: 'destructive',
+          onPress: () => {
+            // TODO : appeler le service de suppression de l'aidante puis router.back()
+          },
+        },
+      ],
+    );
   };
-  const message = `${a.prenom} ne recevra plus vos alertes.`;
-  if (Platform.OS === 'web') {
-    if (window.confirm(message)) supprimer();
-    return;
-  }
-  Alert.alert('Retirer cet aidant', message, [
-    { text: 'Annuler', style: 'cancel' },
-    { text: 'Retirer', style: 'destructive', onPress: supprimer },
-  ]);
-};
-
 
   return (
     <ScrollView
-    keyboardShouldPersistTaps="handled"
       style={styles.root}
       contentContainerStyle={[
         styles.content,
@@ -96,32 +65,22 @@ const onRemove = (a: Aidant) => {
       <SubPageHeader title="Mon aidante" />
 
       {/* Carte aidante */}
-      {aidants.length === 0 ? <Text style={styles.heroSub}>Aucun aidant pour le moment.</Text> : null}
-{aidants.map((a) => (
-  <View key={a.id} style={{ gap: spacing.sm }}>
-    <View style={styles.heroCard}>
-      <View style={styles.avatar}>
-        <Text style={styles.avatarText}>{getInitials(a.prenom)}</Text>
-      </View>
-      <View style={styles.heroText}>
-        <Text style={styles.heroName}>{a.prenom}</Text>
-        <Text style={styles.heroSub}>
-          {a.canal === 'EMAIL' ? 'E-mail' : 'WhatsApp'}{a.relation ? ` · ${a.relation}` : ''}
-        </Text>
-        <View style={styles.badge}>
-          <Text style={styles.badgeText}>
-            {a.statut === 'ACCEPTE' ? 'Invitation acceptée' : a.statut === 'REFUSE' ? 'Invitation refusée' : 'En attente'}
+      <View style={styles.heroCard}>
+        <View style={styles.avatar}>
+          <Text style={styles.avatarText}>{getInitials(caregiver.name)}</Text>
+        </View>
+        <View style={styles.heroText}>
+          <Text style={styles.heroName} numberOfLines={1}>
+            {caregiver.name}
           </Text>
+          <Text style={styles.heroSub}>Invitée par e-mail · {caregiver.relation}</Text>
+          {caregiver.accepted ? (
+            <View style={styles.badge}>
+              <Text style={styles.badgeText}>Invitation acceptée</Text>
+            </View>
+          ) : null}
         </View>
       </View>
-    </View>
-    <Pressable style={styles.removeBtn} onPress={() => onRemove(a)} accessibilityRole="button">
-      <Text style={styles.removeText}>Retirer {a.prenom}</Text>
-    </Pressable>
-  </View>
-))}
-
-
 
       {/* Ce qu'elle reçoit */}
       <Text style={styles.sectionTitle}>CE QU’ELLE REÇOIT</Text>
@@ -146,8 +105,9 @@ const onRemove = (a: Aidant) => {
           <Text style={styles.thresholdTitle}>Prévenir après</Text>
           <Text style={styles.thresholdSub}>Oublis consécutifs avant l’alerte</Text>
         </View>
-        <Stepper value={threshold} min={1} max={10} onChange={onThreshold} />
+        <Stepper value={threshold} min={1} max={10} onChange={setThreshold} />
       </View>
+
       {/* Actions en bas d'écran */}
       <View style={styles.spacer} />
 
@@ -157,7 +117,14 @@ const onRemove = (a: Aidant) => {
         accessibilityRole="button">
         <Ionicons name="mail-outline" size={16} color={colors.logoBlue} />
         <Text style={styles.inviteText}>Inviter une autre aidante par e-mail</Text>
-      </Pressable> 
+      </Pressable>
+
+      <Pressable
+        style={({ pressed }) => [styles.removeBtn, pressed && { opacity: 0.85 }]}
+        onPress={onRemove}
+        accessibilityRole="button">
+        <Text style={styles.removeText}>Retirer mon aidante</Text>
+      </Pressable>
     </ScrollView>
   );
 }

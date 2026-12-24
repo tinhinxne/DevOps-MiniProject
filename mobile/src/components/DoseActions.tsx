@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { colors, radius, spacing } from '@/theme';
 import { hhmm } from '../utils/rappels';
-import type { EtatDose } from '@/utils/rappels';
+import type { EtatDose, StatutSaisi } from '@/utils/rappels';
 
 const BADGES: Record<EtatDose, { texte: string; fond: string; couleur: string }> = {
   PRIS: { texte: 'Pris', fond: colors.tintGreen, couleur: colors.success },
@@ -46,12 +46,12 @@ function Bouton({
   );
 }
 
-// Deux actions seulement : « Oublié » n'est pas un bouton, une prise sans réponse est marquée oubliée automatiquement.
-export function BoutonsPrise({ onPris, onReporter }: { onPris: () => void; onReporter: () => void }) {
+export function BoutonsPrise({ onAction }: { onAction: (s: StatutSaisi) => void }) {
   return (
     <View style={styles.actionsRow}>
-      <Bouton label="Pris" icon="checkmark" ok onPress={onPris} />
-      <Bouton label="Reporter" icon="time-outline" onPress={onReporter} />
+      <Bouton label="Pris" icon="checkmark" ok onPress={() => onAction('PRIS')} />
+      <Bouton label="Reporter" icon="time-outline" onPress={() => onAction('REPORTE')} />
+      <Bouton label="Oublié" icon="close" onPress={() => onAction('OUBLIE')} />
     </View>
   );
 }

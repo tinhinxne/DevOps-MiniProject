@@ -14,10 +14,7 @@ services:
       retries: 30
 
   backend:
-    # Même image que celle publiée par la CD (.github/workflows/cd.yml) sur GHCR.
-    # Tags disponibles : develop, latest (main), sha-<commit>, v* (tags de version).
-    # Pour figer une version : BACKEND_IMAGE=ghcr.io/tinhinxne/devops-miniproject-backend:sha-abc1234
-    image: ${BACKEND_IMAGE:-ghcr.io/tinhinxne/devops-miniproject-backend:develop}
+    image: tchinane/devops-miniproject:v1.0
     depends_on:
       db:
         condition: service_healthy

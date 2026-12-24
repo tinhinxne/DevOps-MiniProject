@@ -1,15 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { ReactNode } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { colors, spacing } from '@/theme';
 import { SubPageHeader } from '../../../components/SubPageHeader';
-import { getPartage, setPartage } from '../../../utils/api';
-import { REGLAGES_DEFAUT, lireReglages, replanifier, sauverReglages } from '../../../utils/rappels';
-import type { Reglages } from '../../../utils/rappels';
 
 type IconName = keyof typeof Ionicons.glyphMap;
 
@@ -102,46 +99,13 @@ export default function NotificationsScreen() {
   const { mode } = useLocalSearchParams<{ mode?: string }>();
   const isAidant = mode === 'aidant';
 
-  // Réglages de rappel : enregistrés sur le téléphone
-  const [reglages, setReglages] = useState<Reglages>(REGLAGES_DEFAUT);
-  const [pret, setPret] = useState(false);
-  // Alerte à l'aidante : enregistrée sur le serveur
-  const [missedAlert, setMissedAlert] = useState(false);
-
-  useEffect(() => {
-    lireReglages().then((r) => {
-      setReglages(r);
-      setPret(true);
-    });
-    if (!isAidant) {
-      getPartage()
-        .then(setMissedAlert)
-        .catch(() => {});
-    }
-  }, [isAidant]);
-
-  const changer = (partiel: Partial<Reglages>) => {
-    if (!pret) return; // évite d'écraser les réglages avant leur lecture
-    const suivant = { ...reglages, ...partiel };
-    setReglages(suivant);
-    sauverReglages(suivant)
-      .then(replanifier)
-      .catch(() => Alert.alert('Erreur', 'Réglage non appliqué.'));
-  };
-  const setIntakeReminders = (rappels: boolean) => changer({ rappels });
-  const setSoundVibration = (son: boolean) => changer({ son });
-  const setDailySummary = (resume: boolean) => changer({ resume });
-  const setDelay = (delai: number) => changer({ delai });
-  const setRepeatCount = (nb: number) => changer({ nb });
-  const changerAlerte = (actif: boolean) => {
-    setMissedAlert(actif);
-    setPartage(actif).catch(() => {
-      setMissedAlert(!actif);
-      Alert.alert('Erreur', 'Réglage non enregistré.');
-    });
-  };
-  const { rappels: intakeReminders, son: soundVibration, resume: dailySummary, delai: delay, nb: repeatCount } =
-    reglages;
+  // TODO : charger / sauvegarder ces réglages (API ou stockage local)
+  const [intakeReminders, setIntakeReminders] = useState(true);
+  const [soundVibration, setSoundVibration] = useState(true);
+  const [dailySummary, setDailySummary] = useState(false);
+  const [delay, setDelay] = useState(10);
+  const [repeatCount, setRepeatCount] = useState(3);
+  const [missedAlert, setMissedAlert] = useState(true);
 
   return (
     <ScrollView
@@ -202,8 +166,8 @@ export default function NotificationsScreen() {
               icon="warning-outline"
               tone="green"
               title="Alerte d'oublis répétés"
-              subtitle="Prévenir mon aidante par e-mail"
-              right={<AppSwitch value={missedAlert} onChange={changerAlerte} />}
+              subtitle="Prévenir Sophie après plusieurs oublis"
+              right={<AppSwitch value={missedAlert} onChange={setMissedAlert} />}
             />
             <Row
               icon="download-outline"

@@ -106,8 +106,7 @@ CREATE TABLE proche_notifie (
     relation   VARCHAR(50),
     statut     statut_invitation NOT NULL DEFAULT 'EN_ATTENTE',
     token      UUID NOT NULL DEFAULT gen_random_uuid() UNIQUE,
-    repondu_le TIMESTAMPTZ,
-    derniere_alerte_le TIMESTAMPTZ
+    repondu_le TIMESTAMPTZ
 );
 -- ---------------------------------------------------------------------
 --  3. Médecins, rendez-vous, notes
@@ -129,11 +128,7 @@ CREATE TABLE rendez_vous (
     date_rdv    TIMESTAMPTZ NOT NULL,
     lieu        VARCHAR(255),
     notes       TEXT,
-    rappel_actif BOOLEAN NOT NULL DEFAULT TRUE,
-    rappel       VARCHAR(200),                                    -- texte lisible écrit par le serveur
-    rappel_jour  VARCHAR(10) CHECK (rappel_jour IN ('MEME_JOUR','1J','2J')),
-    rappel_heure TIME,
-    rappel_le    TIMESTAMPTZ
+    rappel_actif BOOLEAN NOT NULL DEFAULT TRUE
 );
 
 CREATE TABLE note (
@@ -142,7 +137,6 @@ CREATE TABLE note (
     rendez_vous_id UUID REFERENCES rendez_vous(id) ON DELETE SET NULL,  -- 0..1
     type           type_note NOT NULL,
     contenu        TEXT NOT NULL,
-    fait           BOOLEAN NOT NULL DEFAULT FALSE,
     date_creation  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 

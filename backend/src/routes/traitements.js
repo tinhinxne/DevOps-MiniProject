@@ -7,7 +7,7 @@ router.use(requireAuth);
 
 const MOMENTS = ['REVEIL', 'PETIT_DEJ', 'DEJEUNER', 'DINER', 'COUCHER', 'PERSO'];
 const HEURE = /^([01]\d|2[0-3]):[0-5]\d$/;
-const ID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 const bad = (res, code, error) => res.status(400).json({ code, error });
 
 // Le patient est autorisé si c'est le profil de l'utilisateur
@@ -47,8 +47,6 @@ router.post('/', async (req, res) => {
     return bad(res, 'QUANTITE_INVALIDE', 'Quantité invalide');
   if (Number.isNaN(debut.getTime()))
     return bad(res, 'DATE_INVALIDE', 'Date de début invalide');
-    if (b.id !== undefined && !ID_REGEX.test(String(b.id)))
-    return bad(res, 'ID_INVALIDE', 'Identifiant invalide');
 
   const source = b.source === 'ORDONNANCE' ? 'ORDONNANCE' : 'MANUEL';
   const manuel = b.saisieManuelle === true;
@@ -91,29 +89,19 @@ router.post('/', async (req, res) => {
     }
 
     // 2. traitement
-        ({ rows } = await client.query(
+    ({ rows } = await client.query(
       `INSERT INTO traitement
-         (id, patient_id, ordonnance_id, medicament_id, source, dosage, frequence,
+         (patient_id, ordonnance_id, medicament_id, source, dosage, frequence,
           duree_jours, date_debut, instruction, quantite_par_prise, stock_restant)
-       VALUES (COALESCE($1::uuid, gen_random_uuid()),$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
-       ON CONFLICT (id) DO NOTHING RETURNING *`,
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
       [
-        b.id ?? null, patientId, b.ordonnanceId ?? null, medicamentId, source, dosage,
+        patientId, b.ordonnanceId ?? null, medicamentId, source, dosage,
         String(b.frequence ?? '').trim() || null, duree,
         debut.toISOString().slice(0, 10),
         String(b.instructions ?? '').trim() || null, quantite,
         stockRestant,
       ],
     ));
-    if (!rows[0]) {
-      // renvoi après coupure : le traitement existe déjà
-      await client.query('ROLLBACK');
-      const ex = await client.query(
-        'SELECT * FROM traitement WHERE id = $1 AND patient_id = $2', [b.id, patientId]);
-      return ex.rows[0]
-        ? res.status(200).json({ traitement: ex.rows[0] })
-        : res.status(409).json({ code: 'ID_DEJA_UTILISE', error: 'Identifiant déjà utilisé' });
-    }
     const traitement = rows[0];
 
     // 3. un rappel par heure

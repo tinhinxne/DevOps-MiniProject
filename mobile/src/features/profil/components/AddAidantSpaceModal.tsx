@@ -15,8 +15,6 @@ import { Ionicons } from '@expo/vector-icons';
 import { colors, spacing } from '@/theme';
 import { ApiError, LIENS, type Lien, type NewPatient } from '@/utils/api';
 
-import { filtrerLettres, validerNom } from '@/utils/validation';
-
 const BORDER = '#D6E6F5';
 const FIELD_BG = '#F4F8FD';
 
@@ -50,17 +48,17 @@ export function AddAidantSpaceModal({ visible, onClose, onSubmit }: Props) {
   };
 
   const send = async (later: boolean) => {
-   if (!later) {
-      const erreur =
-        validerNom(prenom, 'Prénom') ||
-        validerNom(nom, 'Nom') ||
-        (lien === 'AUTRE' ? validerNom(precision, 'Lien') : null);
-      if (erreur) {
-        setError(erreur);
+    if (!later) {
+      if (!prenom.trim() || !nom.trim()) {
+        setError('Saisissez le prénom et le nom de la personne.');
+        return;
+      }
+      if (lien === 'AUTRE' && !precision.trim()) {
+        setError('Précisez le lien avec cette personne.');
         return;
       }
     }
-setError(null);
+    setError(null);
     setBusy(true);
     try {
       await onSubmit(
@@ -118,8 +116,7 @@ setError(null);
                 <TextInput
                   style={styles.input}
                   value={prenom}
-                  // onChangeText={setPrenom}
-              onChangeText={(t) => setPrenom(filtrerLettres(t))}
+                  onChangeText={setPrenom}
                   autoCapitalize="words"
                   placeholder="Prénom"
                   placeholderTextColor="#94A3B8"
@@ -130,7 +127,7 @@ setError(null);
                 <TextInput
                   style={styles.input}
                   value={nom}
-               onChangeText={(t) => setNom(filtrerLettres(t))}
+                  onChangeText={setNom}
                   autoCapitalize="words"
                   placeholder="Nom"
                   placeholderTextColor="#94A3B8"
@@ -161,9 +158,7 @@ setError(null);
                 <TextInput
                   style={styles.input}
                   value={precision}
-                  // onChangeText={setPrecision}
-
-                onChangeText={(t) => setPrecision(filtrerLettres(t))}
+                  onChangeText={setPrecision}
                   maxLength={40}
                   autoFocus
                   placeholder="Ex : voisine, tante, collègue…"

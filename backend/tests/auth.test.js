@@ -102,9 +102,7 @@ describe('Routes protégées', () => {
 const utilisateur = { id: 1, nom_util: 'sonia', prenom: 'Sonia', email: 'a@test.com' };
 const corps = {
   role: 'PATIENT',
-  nom_util: 'sonia_93',
-
-
+  nom_util: 'sonia',
   prenom: 'Sonia',
   email: 'a@test.com',
   password: 'motdepasse123',

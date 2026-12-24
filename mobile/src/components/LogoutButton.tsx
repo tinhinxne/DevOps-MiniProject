@@ -1,41 +1,18 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useState } from 'react';
-import { Alert, Pressable, StyleSheet, Text } from 'react-native';
+import { Pressable, StyleSheet, Text } from 'react-native';
 
-import { compterNonEnvoyees } from '@/db/sync';
 import { colors, fontSize, radius, spacing } from '@/theme';
 import { profilExtras } from '../features/profil/constants';
-
 type Props = {
   onPress?: () => void;
 };
 
 export function LogoutButton({ onPress }: Props) {
-  const [verif, setVerif] = useState(false);
-
-  const handlePress = async () => {
-    setVerif(true);
-    const n = await compterNonEnvoyees().catch(() => 0);
-    setVerif(false);
-    if (n === 0) return onPress?.();
-
-    Alert.alert(
-      'Actions non envoyées',
-      `${n} action${n > 1 ? 's' : ''} pas encore envoyée${n > 1 ? 's' : ''} au serveur. ` +
-        `Si vous vous déconnectez, ${n > 1 ? 'elles seront perdues' : 'elle sera perdue'}.`,
-      [
-        { text: 'Annuler', style: 'cancel' },
-        { text: 'Se déconnecter quand même', style: 'destructive', onPress: () => onPress?.() },
-      ],
-    );
-  };
-
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel="Se déconnecter"
-      onPress={handlePress}
-      disabled={verif}
+      onPress={onPress}
       style={({ pressed }) => [styles.button, pressed && styles.pressed]}>
       <Ionicons name="log-out-outline" size={18} color={colors.danger} />
       <Text style={styles.label}>Se déconnecter</Text>

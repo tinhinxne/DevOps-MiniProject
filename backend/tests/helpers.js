@@ -23,13 +23,4 @@ const repondre = (client, regles) =>
     return { rows: [], rowCount: 0 };
   });
 
-// Premier appel SQL du faux client dont le texte contient « motif » : [sql, paramètres]
-const appel = (client, motif) => client.query.mock.calls.find(([sql]) => sql.includes(motif));
-
-// Liste des textes SQL envoyés au faux client (BEGIN, COMMIT, ROLLBACK compris)
-const requetes = (client) => client.query.mock.calls.map(([sql]) => sql);
-
-// Erreur PostgreSQL avec son code (23505 = doublon, 22P02 = identifiant invalide, ...)
-const erreurPg = (code) => Object.assign(new Error(`pg ${code}`), { code });
-
-module.exports = { authHeader, makeClient, repondre, appel, requetes, erreurPg };
+module.exports = { authHeader, makeClient, repondre };

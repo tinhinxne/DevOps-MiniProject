@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { getPatientsSuivisAvecRepli } from '@/db/sync';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -8,14 +7,12 @@ import { Button, Card, Input } from '../../components';
 import { colors, fontSize, radius, spacing } from '../../theme';
 import {
   addPatientsSuivis,
+  getPatientsSuivis,
   LIENS,
   setSelectedPatient,
   type Lien,
   type Patient,
 } from '../../utils/api';
-
-import { filtrerLettres, validerNom } from '../../utils/validation';
-
 
 const lienLabel = (l: Lien) => LIENS.find((x) => x.value === l)?.label ?? l;
 const initials = (p: { prenom: string; nom: string }) =>
@@ -36,7 +33,7 @@ export function PatientSuivi() {
   const canSubmit = firstName.trim().length > 0 && lastName.trim().length > 0;
 
   useEffect(() => {
-    getPatientsSuivisAvecRepli()
+    getPatientsSuivis()
       .then((list) => {
         setPatients(list);
         setShowForm(list.length === 0);
@@ -58,15 +55,8 @@ export function PatientSuivi() {
 
   // Créer un nouveau patient suivi, puis le choisir
   const handleCreate = async () => {
-   if (!canSubmit || saving) return;
-    const erreur = validerNom(firstName, 'Prénom') || validerNom(lastName, 'Nom');
-    if (erreur) {
-      setError(erreur);
-      return;
-    }
+    if (!canSubmit || saving) return;
     setError('');
-
-
     setSaving(true);
     try {
       const created = await addPatientsSuivis([
@@ -174,7 +164,7 @@ export function PatientSuivi() {
                   label="Prénom"
                   placeholder="Camille"
                   value={firstName}
-                 onChangeText={(t) => setFirstName(filtrerLettres(t))}
+                  onChangeText={setFirstName}
                   autoCapitalize="words"
                 />
               </View>
@@ -183,7 +173,7 @@ export function PatientSuivi() {
                   label="Nom"
                   placeholder="Martin"
                   value={lastName}
-                onChangeText={(t) => setLastName(filtrerLettres(t))}
+                  onChangeText={setLastName}
                   autoCapitalize="words"
                 />
               </View>

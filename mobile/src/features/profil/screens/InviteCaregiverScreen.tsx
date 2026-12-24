@@ -16,11 +16,7 @@ import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { colors, spacing } from '@/theme';
-import { ApiError } from '@/utils/api';
-import { inviterAidantAvecRepli } from '@/db/invitations';
-
-import { filtrerLettres, validerEmail, validerNom } from '@/utils/validation';
-
+import { ApiError, inviteAidant } from '@/utils/api';
 import { SubPageHeader } from '../../../components/SubPageHeader';
 import { Stepper } from '../../../components/Stepper';
 
@@ -28,6 +24,8 @@ const BORDER = '#D6E6F5';
 const FIELD_BG = '#F4F8FD';
 
 const RELATIONS = ['Sœur', 'Parent', 'Ami(e)'];
+
+const EMAIL_REGEX = /^\S+@\S+\.\S+$/;
 
 export default function InviteCaregiverScreen() {
   const router = useRouter();
@@ -64,35 +62,24 @@ export default function InviteCaregiverScreen() {
     const prenom = firstName.trim();
     const contact = email.trim().toLowerCase();
     const lien = otherRelation.trim() || relation;
-    const erreur =
-      validerNom(prenom, 'Prénom') ||
-      validerEmail(contact) ||
-      (otherRelation.trim() ? validerNom(otherRelation, 'Lien') : null);
-    if (erreur) {
-      setError(erreur);
+
+    if (!EMAIL_REGEX.test(contact)) {
+      setError('Adresse e-mail invalide.');
       return;
     }
 
     setSending(true);
     try {
-      const resultat = await inviterAidantAvecRepli({
+      await inviteAidant({
         prenom,
         contact,
         canal: 'EMAIL',
         lien,
         seuil_oublis: threshold,
       });
-      if (resultat === 'attente') {
-        notify(
-          'Invitation enregistrée',
-          'Elle partira automatiquement au retour du réseau.',
-          () => router.back(),
-        );
-      } else {
-        notify('Invitation envoyée', `${prenom} va recevoir un e-mail d’invitation.`, () =>
-          router.back(),
-        );
-      }
+      notify('Invitation envoyée', `${prenom} va recevoir un e-mail d’invitation.`, () =>
+        router.back(),
+      );
     } catch (e) {
       if (e instanceof ApiError && e.code === 'AIDANT_DEJA_INVITE') {
         setError('Cette personne a déjà été invitée.');
@@ -141,7 +128,7 @@ export default function InviteCaregiverScreen() {
             <TextInput
               style={styles.input}
               value={firstName}
-              onChangeText={(t) => setFirstName(filtrerLettres(t))}
+              onChangeText={setFirstName}
               autoCapitalize="words"
               placeholder="Prénom"
               placeholderTextColor="#94A3B8"
@@ -188,7 +175,7 @@ export default function InviteCaregiverScreen() {
               <TextInput
                 style={[styles.input, styles.otherInput]}
                 value={otherRelation}
-                onChangeText={(t) => setOtherRelation(filtrerLettres(t))}
+                onChangeText={setOtherRelation}
                 placeholder="Précisez"
                 placeholderTextColor="#94A3B8"
               />

@@ -18,18 +18,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { colors, spacing } from '@/theme';
 import { ApiError, getMyProfile, updateMyProfile } from '@/utils/api';
-
-import {
-  filtrerLettres,
-  filtrerTelephone,
-  normaliserTelephone,
-  validerDateNaissance,
-  validerEmail,
-  validerNom,
-  validerPseudo,
-  validerTelephone,
-} from '@/utils/validation';
-
 import { SubPageHeader } from '../../../components/SubPageHeader';
 
 const BORDER = '#D6E6F5';
@@ -42,6 +30,12 @@ function formatDate(raw: string) {
   if (d.length <= 2) return d;
   if (d.length <= 4) return `${d.slice(0, 2)}/${d.slice(2)}`;
   return `${d.slice(0, 2)}/${d.slice(2, 4)}/${d.slice(4)}`;
+}
+
+// Téléphone : chiffres, espaces et un "+" au début uniquement
+function formatPhone(raw: string) {
+  const plus = raw.trim().startsWith('+') ? '+' : '';
+  return plus + raw.replace(/[^\d ]/g, '').slice(0, 18);
 }
 
 // Pseudo : lettres, chiffres, "." "_" "-" (sans espaces)
@@ -60,6 +54,8 @@ function getInitials(name: string) {
       .join('') || '?'
   );
 }
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 // AAAA-MM-JJ <-> JJ/MM/AAAA
 const toDisplayDate = (iso: string | null) => (iso ? iso.split('-').reverse().join('/') : '');
@@ -150,14 +146,11 @@ export default function PersonalInfoScreen() {
 
   // --- Enregistrement ---
   const onSave = async () => {
-  const erreur =
-      validerNom(fullName, 'Nom complet') ||
-      validerPseudo(username) ||
-      validerEmail(email) ||
-      validerTelephone(phone) ||
-      validerDateNaissance(birthDate);
-    if (erreur) return setError(erreur);
-
+    if (!fullName.trim()) return setError('Saisissez votre nom complet.');
+    if (username && username.length < 3) return setError('Le pseudo doit contenir au moins 3 caractères.');
+    if (!email.trim() || !EMAIL_RE.test(email.trim())) return setError('Adresse e-mail invalide.');
+    if (phone.trim() && phone.replace(/\D/g, '').length < 8) return setError('Numéro de téléphone invalide.');
+    if (birthDate && birthDate.length < 10) return setError('Date de naissance incomplète.');
 
     const [prenom, ...rest] = fullName.trim().split(/\s+/);
     setError(null);
@@ -168,7 +161,7 @@ export default function PersonalInfoScreen() {
         prenom,
         nom: rest.join(' ') || undefined,
         email: email.trim(),
-       telephone: phone.trim() ? normaliserTelephone(phone) : null,
+        telephone: phone.trim() || null,
         date_naissance: birthDate ? toIsoDate(birthDate) : null,
       });
       Alert.alert('Informations enregistrées', undefined, [{ text: 'OK', onPress: () => router.back() }]);
@@ -230,8 +223,7 @@ export default function PersonalInfoScreen() {
             <TextInput
               style={styles.input}
               value={fullName}
-              // onChangeText={setFullName}
-             onChangeText={(t) => setFullName(filtrerLettres(t))}
+              onChangeText={setFullName}
               autoCapitalize="words"
               placeholder="Votre nom"
               placeholderTextColor="#94A3B8"
@@ -273,10 +265,9 @@ export default function PersonalInfoScreen() {
             <TextInput
               style={styles.input}
               value={phone}
-             onChangeText={(t) => setPhone(filtrerTelephone(t))}
+              onChangeText={(t) => setPhone(formatPhone(t))}
               keyboardType="phone-pad"
-              placeholder="05 55 12 34 56"
-
+              placeholder="+213 5 55 00 00 00"
               placeholderTextColor="#94A3B8"
             />
           </View>

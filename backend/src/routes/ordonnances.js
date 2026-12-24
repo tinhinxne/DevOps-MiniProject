@@ -50,8 +50,6 @@ router.post('/', express.json({ limit: '12mb' }), async (req, res) => {
     return bad(res, 'DATES_INCOHERENTES', 'Expiration avant émission');
   if (!UUID.test(String(b.medecinId ?? '')))
     return bad(res, 'MEDECIN_REQUIS', 'Médecin requis');
-  if (b.id !== undefined && !UUID.test(String(b.id)))
-    return bad(res, 'ID_INVALIDE', 'Identifiant invalide');
 
   const client = await pool.connect();
   const titre = String(b.titre ?? '').trim().slice(0, 100) || null;
@@ -68,22 +66,15 @@ const note = String(b.note ?? '').trim().slice(0, 500) || null;
     );
     if (med.rowCount === 0)
       return bad(res, 'MEDECIN_INVALIDE', 'Médecin introuvable pour ce patient');
-      if (b.id) {
-      // renvoi après coupure : déjà enregistrée
-      const ex = await client.query('SELECT * FROM ordonnance WHERE id = $1', [b.id]);
-      if (ex.rows[0])
-        return ex.rows[0].patient_id === patientId
-          ? res.status(200).json({ ordonnance: sortie(ex.rows[0]) })
-          : res.status(409).json({ code: 'ID_DEJA_UTILISE', error: 'Identifiant déjà utilisé' });
-    }
+
     await fs.mkdir(UPLOAD_DIR, { recursive: true });
     fichier = `${crypto.randomUUID()}.${img.ext}`;
     await fs.writeFile(path.join(UPLOAD_DIR, fichier), img.buf);
 
-         const { rows } = await client.query(
-      `INSERT INTO ordonnance (id, patient_id, date_emission, date_expiration, photo_url, titre, note, medecin_id)
-       VALUES (COALESCE($1::uuid, gen_random_uuid()),$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
-      [b.id ?? null, patientId, emission, expiration, fichier, titre, note, b.medecinId],
+     const { rows } = await client.query(
+      `INSERT INTO ordonnance (patient_id, date_emission, date_expiration, photo_url, titre, note, medecin_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+      [patientId, emission, expiration, fichier, titre, note, b.medecinId],
     );
     
     res.status(201).json({ ordonnance: sortie(rows[0]) });

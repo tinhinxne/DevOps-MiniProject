@@ -5,28 +5,25 @@ import Svg, { Circle } from 'react-native-svg';
 import { Card, GradientBox } from '../../components';
 import { colors, fontSize, radius, spacing } from '../../theme';
 import { useRouter, useFocusEffect } from 'expo-router';
-import { useState, useCallback, useEffect } from 'react';
-import { BandeauSync } from '@/components/BandeauSync';
+import { useState, useCallback } from 'react';
 import {
   getMode,
   getMyProfile,
   getSelectedPatient,
   type Mode,
+  listerRendezVous,
   type RendezVousApi,
   type SelectedPatient,
 } from '../../utils/api';
-import { avecRepli, lireHistoriqueLocal, listerRendezVousAvecRepli } from '@/db/sync';
 import { historiquePrises } from '../../utils/prises';
 import type { HistoriquePrises } from '../../utils/prises';
 import { formatShortDate, formatTime } from '../../utils/datetime';
 import { NotifBell } from '../../components/NotifBell';
 
 import { BadgeEtat, BoutonsPrise } from '../../components/DoseActions';
-import { DoseSheet, formatQuand } from '../../components/DoseSheet';
-import type { DoseSheetType } from '../../components/DoseSheet';
 import { useDoses } from '../../utils/useRappels';
 import { planifierRdvRappels } from '../../utils/rappels';
-import type { Dose, DoseEtat } from '../../utils/rappels';
+import type { DoseEtat, StatutSaisi } from '../../utils/rappels';
 
 
 
@@ -102,14 +99,12 @@ function MedItem({
   dose,
   index,
   isNext,
-  onPris,
-  onReporter,
+  onAction,
 }: {
   dose: DoseEtat;
   index: number;
   isNext: boolean;
-  onPris: () => void;
-  onReporter: () => void;
+  onAction: (s: StatutSaisi) => void;
 }) {
   const p = PALETTE[index % PALETTE.length];
   const actionnable = dose.etat === 'EN_ATTENTE' || (dose.etat === 'A_VENIR' && isNext);
@@ -128,29 +123,12 @@ function MedItem({
             {[dose.dosage, `${dose.quantite} cp`].filter(Boolean).join(' · ')}
           </Text>
         </View>
-        {dose.etat === 'PRIS' && dose.confirmeLe ? (
-          // heure réelle de la confirmation ; l'heure prévue reste visible en petit si elle diffère
-          <View style={styles.medTimeCol}>
-            <Text style={[styles.medTime, { color: colors.success }]}>{formatTime(dose.confirmeLe)}</Text>
-            {formatTime(dose.confirmeLe) !== dose.heure && (
-              <Text style={styles.medTimePlanned}>{`prévue ${dose.heure}`}</Text>
-            )}
-          </View>
-        ) : (
-          <Text style={styles.medTime}>{dose.heure}</Text>
-        )}
+        <Text style={styles.medTime}>{dose.heure}</Text>
       </View>
 
       {actionnable && (
         <>
-          <BoutonsPrise onPris={onPris} onReporter={onReporter} />
-          {dose.etat === 'EN_ATTENTE' && dose.oubliA && (
-            <View style={styles.reminder}>
-              <Text style={styles.reminderText}>
-                {`Sans réponse, elle sera marquée « oubliée » à ${formatTime(dose.oubliA)}.`}
-              </Text>
-            </View>
-          )}
+          <BoutonsPrise onAction={onAction} />
           {dose.etat === 'A_VENIR' && (
             <View style={styles.reminder}>
               <Text style={styles.reminderText}>Rappel prévu à {dose.heure}</Text>
@@ -184,22 +162,6 @@ const dateJour = new Date().toLocaleDateString('fr-FR', {
 
   const [rdvs, setRdvs] = useState<RendezVousApi[]>([]);
 
-  // Feuille « Pris / Reporter » et message de confirmation
-  const [sheet, setSheet] = useState<{ dose: DoseEtat; type: DoseSheetType } | null>(null);
-  const [sheetOuverte, setSheetOuverte] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!toast) return;
-    const id = setTimeout(() => setToast(null), 3000);
-    return () => clearTimeout(id);
-  }, [toast]);
-
-  const ouvrirSheet = (dose: DoseEtat, type: DoseSheetType) => {
-    setSheet({ dose, type });
-    setSheetOuverte(true);
-  };
-
 
   // À chaque retour sur l'écran : patient suivi, prénom, prochains rdv
   useFocusEffect(
@@ -222,7 +184,7 @@ const dateJour = new Date().toLocaleDateString('fr-FR', {
           // non connecté ou serveur injoignable : on garde « Bonjour » tout court
         });
 
-    listerRendezVousAvecRepli()
+     listerRendezVous()
   .then((r) => {
     planifierRdvRappels(r); // programme les notifications du téléphone
     if (!active) return;
@@ -255,14 +217,7 @@ const dateJour = new Date().toLocaleDateString('fr-FR', {
       return;
     }
     try {
-      const jours = PERIODES[period].jours;
-      setHisto(
-        await avecRepli(
-          () => historiquePrises(suivi.id, jours),
-          () => lireHistoriqueLocal(suivi.id, jours),
-          ),
-          );
-
+      setHisto(await historiquePrises(suivi.id, PERIODES[period].jours));
     } catch {
       setHisto(null);
     }
@@ -274,20 +229,6 @@ const dateJour = new Date().toLocaleDateString('fr-FR', {
     }, [chargerBilan])
   );
 
-  const validerPris = async (dose: Dose) => {
-    await agir(dose, 'PRIS');
-    setSheetOuverte(false);
-    setToast(`✓ ${dose.nom} : prise enregistrée`);
-    chargerBilan();
-  };
-
-  const validerReport = async (dose: Dose, jusqua: Date) => {
-    await agir(dose, 'REPORTE', jusqua);
-    setSheetOuverte(false);
-    setToast(`⏰ ${dose.nom} : rappel reporté ${formatQuand(jusqua)}`);
-    chargerBilan();
-  };
-
   const rate = histo?.tauxObservance ?? 0;
   const nbPris = histo?.pris ?? 0;
   const nbOublie = histo?.oublie ?? 0;
@@ -296,7 +237,6 @@ const dateJour = new Date().toLocaleDateString('fr-FR', {
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        <BandeauSync />
         {/* En-tête */}
         <View style={styles.header}>
           <View>
@@ -452,32 +392,10 @@ const dateJour = new Date().toLocaleDateString('fr-FR', {
         <View style={styles.medList}>
   {doses.length === 0 && <Text style={styles.medDose}>Aucune prise prévue aujourd&apos;hui.</Text>}
   {doses.map((d, i) => (
-    <MedItem
-      key={d.key}
-      dose={d}
-      index={i}
-      isNext={i === idxNext}
-      onPris={() => ouvrirSheet(d, 'PRIS')}
-      onReporter={() => ouvrirSheet(d, 'REPORTE')}
-    />
+    <MedItem key={d.key} dose={d} index={i} isNext={i === idxNext} onAction={(s) => agir(d, s).then(chargerBilan)} />
   ))}
 </View>
       </ScrollView>
-
-      {toast && (
-        <View style={styles.toast} pointerEvents="none">
-          <Text style={styles.toastText}>{toast}</Text>
-        </View>
-      )}
-
-      <DoseSheet
-        visible={sheetOuverte}
-        type={sheet?.type ?? 'PRIS'}
-        dose={sheet?.dose ?? null}
-        onClose={() => setSheetOuverte(false)}
-        onConfirmPris={validerPris}
-        onConfirmReport={validerReport}
-      />
     </SafeAreaView>
   );
 }
@@ -559,8 +477,6 @@ const styles = StyleSheet.create({
   medNameRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   medName: { fontSize: fontSize.md, fontWeight: '700', color: colors.text },
   medDose: { fontSize: 12, color: colors.textSoft, marginTop: 2 },
-  medTimeCol: { alignItems: 'flex-end' },
-  medTimePlanned: { fontSize: 10, color: colors.textMuted, marginTop: 1 },
   medTime: { fontSize: fontSize.md, fontWeight: '800', color: colors.text },
   badge: { backgroundColor: colors.tintGreen, borderRadius: radius.pill, paddingHorizontal: 8, paddingVertical: 2 },
   badgeText: { fontSize: 10, fontWeight: '700', color: colors.success },
@@ -573,11 +489,6 @@ const styles = StyleSheet.create({
   actionOk: { backgroundColor: colors.tintGreen },
   actionNeutral: { backgroundColor: colors.tintBlue },
   actionText: { fontSize: 12, fontWeight: '600' },
-  toast: {
-    position: 'absolute', left: spacing.lg, right: spacing.lg, bottom: spacing.lg,
-    backgroundColor: colors.text, borderRadius: radius.md, paddingVertical: spacing.sm + 2, paddingHorizontal: spacing.md,
-  },
-  toastText: { color: colors.white, fontSize: 13, fontWeight: '600', textAlign: 'center' },
   reminder: { backgroundColor: colors.tintBlue, borderRadius: radius.sm, padding: spacing.sm },
   reminderText: { fontSize: 11, color: colors.brand, fontWeight: '500' },
 });

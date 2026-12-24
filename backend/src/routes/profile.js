@@ -1,24 +1,15 @@
 const express = require('express');
 const pool = require('../db');
 const requireAuth = require('../middleware/auth');
-const {
-  validerNom,
-  validerEmail,
-  validerPseudo,
-  validerTelephone,
-  normaliserTelephone,
-  validerDateNaissance,
-} = require('../lib/validation');
-
 const { exportLimiter } = require('../middleware/rateLimit');
 const { exporterUtilisateur } = require('../lib/export');
 const router = express.Router();
 router.use(requireAuth);
 
-const fs = require('fs/promises');
-const path = require('path');
-const UPLOAD_DIR = process.env.UPLOAD_DIR || path.join(__dirname, '../../uploads/ordonnances');
 const fail = (res, status, code, error) => res.status(status).json({ code, error });
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
 async function readProfile(db, userId) {
   const { rows } = await db.query(
     `SELECT u.id, u.nom_util, u.prenom, u.email,
@@ -62,18 +53,15 @@ router.get('/export', exportLimiter, async (req, res) => {
 // PUT /profile
 router.put('/', async (req, res) => {
   const { nom_util, prenom, nom, email, telephone, date_naissance } = req.body || {};
-    const verifications = [
-    ['PRENOM_INVALIDE', validerNom(prenom, 'Prénom')],
-    ['NOM_INVALIDE', nom ? validerNom(nom, 'Nom') : null],
-    ['EMAIL_INVALIDE', validerEmail(email)],
-    ['NOM_UTIL_INVALIDE', nom_util ? validerPseudo(nom_util) : null],
-    ['TELEPHONE_INVALIDE', validerTelephone(telephone)],
-    ['DATE_INVALIDE', validerDateNaissance(date_naissance)],
-  ];
-  const erreur = verifications.find(([, message]) => message);
-  if (erreur) return fail(res, 400, erreur[0], erreur[1]);
 
-
+  if (!prenom || !prenom.trim()) return fail(res, 400, 'CHAMPS_MANQUANTS', 'Prénom requis');
+  if (!email || !EMAIL_RE.test(email.trim())) return fail(res, 400, 'EMAIL_INVALIDE', 'Email invalide');
+  if (nom_util && (nom_util.trim().length < 3 || nom_util.trim().length > 50)) {
+    return fail(res, 400, 'NOM_UTIL_INVALIDE', "Nom d'utilisateur : 3 à 50 caractères");
+  }
+  if (date_naissance && !DATE_RE.test(date_naissance)) {
+    return fail(res, 400, 'DATE_INVALIDE', 'Date de naissance invalide');
+  }
 
   const prenomClean = prenom.trim();
   const client = await pool.connect();
@@ -89,7 +77,7 @@ router.put('/', async (req, res) => {
       `UPDATE patient
           SET nom = $2, prenom = $3, telephone = $4, date_naissance = $5
         WHERE utilisateur_id = $1`,
-      [req.userId, (nom || '').trim() || prenomClean, prenomClean, normaliserTelephone(telephone), date_naissance || null] //telephone?.trim() || null, date_naissance || null]
+      [req.userId, (nom || '').trim() || prenomClean, prenomClean, telephone?.trim() || null, date_naissance || null]
     );
     await client.query('COMMIT');
     res.json({ profile: await readProfile(pool, req.userId) });
@@ -103,49 +91,5 @@ router.put('/', async (req, res) => {
     client.release();
   }
 });
-
-// DELETE /profile : supprime définitivement mon compte
-router.delete('/', async (req, res) => {
-  let client;
-  try {
-    client = await pool.connect();
-    await client.query('BEGIN');
-
-    // Ma fiche patient + les proches sans compte que je suis le seul à accompagner
-    const { rows: fiches } = await client.query(
-      `SELECT p.id FROM patient p
-        WHERE p.utilisateur_id = $1
-           OR (p.utilisateur_id IS NULL
-               AND EXISTS (SELECT 1 FROM accompagnement a
-                            WHERE a.patient_id = p.id AND a.utilisateur_id = $1)
-               AND NOT EXISTS (SELECT 1 FROM accompagnement a
-                            WHERE a.patient_id = p.id AND a.utilisateur_id <> $1))`,
-      [req.userId]
-    );
-    const ids = fiches.map((f) => f.id);
-
-    // Noter les photos avant que la cascade efface les ordonnances
-    const { rows: photos } = await client.query(
-      'SELECT photo_url FROM ordonnance WHERE patient_id = ANY($1::uuid[])',
-      [ids]
-    );
-
-    await client.query('DELETE FROM patient WHERE id = ANY($1::uuid[])', [ids]);
-    await client.query('DELETE FROM utilisateur WHERE id = $1', [req.userId]);
-    await client.query('COMMIT');
-
-    for (const { photo_url } of photos) {
-      if (photo_url) await fs.unlink(path.join(UPLOAD_DIR, photo_url)).catch(() => {});
-    }
-    res.status(204).end();
-  } catch (err) {
-    await client?.query('ROLLBACK').catch(() => {});
-    console.error('delete account error:', err.message);
-    fail(res, 500, 'ERREUR_SERVEUR', 'Erreur serveur');
-  } finally {
-    client?.release();
-  }
-});
-
 
 module.exports = router;

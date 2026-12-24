@@ -352,20 +352,20 @@ router.post('/forgot-password', forgotLimiter, async (req, res) => {
       try {
         await sendMail({
   to: user.email,
-  subject: `votre code de réinitialisation Maw3idi`,
+  subject: `${code} est votre code de réinitialisation MediTrack`,
   text:
     `Bonjour ${user.prenom},\n\n` +
-    `Votre code de réinitialisation est: ${code}\n` +
+    `Votre code de réinitialisation MediTrack : ${code}\n` +
     `Il est valable ${CODE_TTL_MIN} minutes.\n\n` +
     `Si vous n'êtes pas à l'origine de cette demande, ignorez ce message.\n\n` +
-    `L'équipe Maw3idi`,
+    `L'équipe MediTrack`,
   html:
     `<p>Bonjour ${esc(user.prenom)},</p>` +
-    `<p>Votre code de réinitialisation Maw3idi :</p>` +
+    `<p>Votre code de réinitialisation MediTrack :</p>` +
     `<p style="font-size:24px;font-weight:bold;letter-spacing:4px">${code}</p>` +
     `<p>Il est valable ${CODE_TTL_MIN} minutes.</p>` +
     `<p>Si vous n'êtes pas à l'origine de cette demande, ignorez ce message.</p>` +
-    `<p>L'équipe Maw3idi</p>`,
+    `<p>L'équipe MediTrack</p>`,
 });
 
       } catch (mailErr) {

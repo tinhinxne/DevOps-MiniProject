@@ -78,10 +78,7 @@ CREATE TABLE proche_notifie (
     prenom     TEXT NOT NULL,
     contact    TEXT NOT NULL,
     canal      TEXT NOT NULL CHECK (canal IN ('EMAIL','WHATSAPP')),
-    relation   TEXT,
-    statut     TEXT NOT NULL DEFAULT 'EN_ATTENTE' CHECK (statut IN ('EN_ATTENTE','ACCEPTE','REFUSE')),
-    token      TEXT,                                   -- UUID de l'invitation (unicité : index idx_proche_token)
-    repondu_le TEXT
+    relation   TEXT
 );
 
 -- ---------------------------------------------------------------------
@@ -103,11 +100,7 @@ CREATE TABLE rendez_vous (
     date_rdv     TEXT NOT NULL,
     lieu         TEXT,
     notes        TEXT,
-    rappel_actif INTEGER NOT NULL DEFAULT 1 CHECK (rappel_actif IN (0,1)),
-    rappel       TEXT,
-    rappel_jour  TEXT CHECK (rappel_jour IN ('MEME_JOUR','1J','2J')),
-    rappel_heure TEXT,
-    rappel_le    TEXT
+    rappel_actif INTEGER NOT NULL DEFAULT 1 CHECK (rappel_actif IN (0,1))
 );
 
 CREATE TABLE note (
@@ -116,7 +109,6 @@ CREATE TABLE note (
     rendez_vous_id TEXT REFERENCES rendez_vous(id) ON DELETE SET NULL,
     type           TEXT NOT NULL CHECK (type IN ('QUESTION','MEMO')),
     contenu        TEXT NOT NULL,
-    fait           INTEGER NOT NULL DEFAULT 0 CHECK (fait IN (0,1)),
     date_creation  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
 );
 
@@ -126,9 +118,6 @@ CREATE TABLE note (
 CREATE TABLE ordonnance (
     id              TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
     patient_id      TEXT NOT NULL REFERENCES patient(id) ON DELETE CASCADE,
-    titre           TEXT,
-    note            TEXT,
-    medecin_id      TEXT REFERENCES medecin(id) ON DELETE SET NULL,
     date_emission   TEXT,
     photo_url       TEXT,
     date_expiration TEXT,
@@ -233,36 +222,4 @@ CREATE INDEX idx_prise_traitement_date  ON prise(traitement_id, date_prevue);
 CREATE INDEX idx_prise_statut           ON prise(statut);
 CREATE INDEX idx_notification_patient   ON notification(patient_id, date_envoi);
 CREATE INDEX idx_opsync_etat            ON operation_sync(etat, horodatage);
-CREATE INDEX idx_ordonnance_medecin     ON ordonnance(medecin_id);
-CREATE UNIQUE INDEX idx_proche_token    ON proche_notifie(token);
 `;
-
-// Version du schéma (PRAGMA user_version). À incrémenter à chaque changement,
-// et à refléter dans MIGRATIONS pour les téléphones déjà installés.
-export const SCHEMA_VERSION = 3;
-
-// Migrations pour passer de (version - 1) à version, sur une base existante.
-// (Une installation neuve reçoit directement SCHEMA complet.)
-export const MIGRATIONS: Record<number, string> = {
-  // v1 -> v2 : alignement sur PostgreSQL (migrations 002, 003, 004_invitation_aidant)
-  2: `
-    ALTER TABLE ordonnance ADD COLUMN titre TEXT;
-    ALTER TABLE ordonnance ADD COLUMN note TEXT;
-    ALTER TABLE ordonnance ADD COLUMN medecin_id TEXT REFERENCES medecin(id) ON DELETE SET NULL;
-    CREATE INDEX IF NOT EXISTS idx_ordonnance_medecin ON ordonnance(medecin_id);
-
-    ALTER TABLE proche_notifie ADD COLUMN statut TEXT NOT NULL DEFAULT 'EN_ATTENTE'
-      CHECK (statut IN ('EN_ATTENTE','ACCEPTE','REFUSE'));
-    ALTER TABLE proche_notifie ADD COLUMN token TEXT;
-    ALTER TABLE proche_notifie ADD COLUMN repondu_le TEXT;
-    CREATE UNIQUE INDEX IF NOT EXISTS idx_proche_token ON proche_notifie(token);
-  `,
-  // v2 -> v3 : colonnes rendez-vous / notes utilisées par le backend (PostgreSQL 005)
-  3: `
-    ALTER TABLE rendez_vous ADD COLUMN rappel TEXT;
-    ALTER TABLE rendez_vous ADD COLUMN rappel_jour TEXT CHECK (rappel_jour IN ('MEME_JOUR','1J','2J'));
-    ALTER TABLE rendez_vous ADD COLUMN rappel_heure TEXT;
-    ALTER TABLE rendez_vous ADD COLUMN rappel_le TEXT;
-    ALTER TABLE note ADD COLUMN fait INTEGER NOT NULL DEFAULT 0 CHECK (fait IN (0,1));
-  `,
-};

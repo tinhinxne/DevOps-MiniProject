@@ -6,7 +6,6 @@ import { ApiError, getMode, getSelectedPatient } from '@/utils/api';
 import type { Mode, SelectedPatient } from '@/utils/api';
 import { enregistrerPrise, listerPrises } from '@/utils/prises';
 import type { PriseServeur } from '@/utils/prises';
-import { avecRepli, lirePrisesLocal, enregistrerPriseLocale } from '@/db/sync';
 import {
   dosesDuJour,
   etatDose,
@@ -44,7 +43,6 @@ export function useSuiviPrises(date: Date) {
   const [enCours, setEnCours] = useState<string | null>(null);
 
   const chargerServeur = useCallback(
-    
     async (p: SelectedPatient | null) => {
       if (!p) {
         setPrises([]);
@@ -56,11 +54,7 @@ export function useSuiviPrises(date: Date) {
       const fin = new Date(debut);
       fin.setDate(fin.getDate() + 1);
       try {
-        console.log('chargerServeur patient:', p?.id, 'date:', date.toISOString());
-        const r = await avecRepli(
-  () => listerPrises(p.id, debut, fin),
-  () => lirePrisesLocal(p.id, debut, fin),
-);
+        const r = await listerPrises(p.id, debut, fin);
         setPrises(r.prises);
         setDerniereConfirmation(r.derniereConfirmation ? new Date(r.derniereConfirmation) : null);
         setMessage(null);
@@ -134,11 +128,11 @@ export function useSuiviPrises(date: Date) {
       try {
         await agir(dose, statut);
         setStatutsLocaux(await lireStatuts());
-      } catch (e) {
-  console.log('agirLocal a échoué:', e);   // ← temporaire
-}
+      } catch {
+        // pas de stockage local (ex. navigateur) : le serveur reste la référence
+      }
       try {
-        await enregistrerPriseLocale({
+        await enregistrerPrise({
           traitementId: dose.traitementId,
           datePrevue: dose.date.toISOString(),
           statut,
@@ -156,13 +150,6 @@ export function useSuiviPrises(date: Date) {
     },
     [agir, chargerServeur, delaiReport, patient],
   );
-  console.log('SUIVI', {
-    nbTraitements: traitements.length,
-    date: date.toString(),
-    nbDoses: doses.length,
-    patient: patient?.id,
-    mode,
-  });
 
   return {
     mode,

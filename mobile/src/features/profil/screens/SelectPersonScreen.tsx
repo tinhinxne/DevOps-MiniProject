@@ -1,12 +1,11 @@
 import { useCallback, useState } from 'react';
-import { getPatientsSuivisAvecRepli } from '@/db/sync';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter, type Href } from 'expo-router';
 
 import { colors, fontSize, spacing } from '@/theme';
 import { SubPageHeader } from '@/components/SubPageHeader';
 import PatientRow from '@/components/PatientRow';
-import { ApiError, type Patient } from '@/utils/api';
+import { ApiError, getPatientsSuivis, type Patient } from '@/utils/api';
 
 export default function SelectPersonScreen() {
   const router = useRouter();
@@ -24,7 +23,7 @@ export default function SelectPersonScreen() {
     setLoading(true);
     setError(null);
     try {
-      setPatients(await getPatientsSuivisAvecRepli());
+      setPatients(await getPatientsSuivis());
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Chargement impossible.');
     } finally {

@@ -1,11 +1,10 @@
 import { useCallback, useState } from 'react';
-import { getPatientsSuivisAvecRepli } from '@/db/sync';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter, type Href } from 'expo-router';
 
 import { colors, fontSize, radius, spacing } from '@/theme';
-import { ApiError, type Patient } from '@/utils/api';
+import { ApiError, getPatientsSuivis, type Patient } from '@/utils/api';
 
 import PatientRow from './PatientRow';
 
@@ -23,7 +22,7 @@ export default function FollowedOverview() {
       let active = true;
       (async () => {
         try {
-          const list = await getPatientsSuivisAvecRepli();
+          const list = await getPatientsSuivis();
           if (active) {
             setPeople(list);
             setError(null);

@@ -1,4 +1,3 @@
-import type { HabitudesRepas } from '@/utils/api';
 export type Moment = { id: string; label: string; time: string };
 
 export type ManualMedication = {
@@ -31,18 +30,6 @@ const medications: ManualMedication[] = [];
 // Quand SQLite sera prêt, on remplacera seulement le contenu de ces fonctions.
 export function getHabitMoments(): Moment[] {
   return [...habitMoments];
-}
-const COLONNE: Record<string, keyof HabitudesRepas> = {
-  reveil: 'reveil',
-  'petit-dej': 'petit_dejeuner',
-  dejeuner: 'dejeuner',
-  diner: 'diner',
-  coucher: 'coucher',
-};
-
-// Heures du profil, avec les valeurs par défaut pour celles qui manquent
-export function momentsDepuisHabitudes(h?: HabitudesRepas | null): Moment[] {
-  return habitMoments.map((m) => ({ ...m, time: h?.[COLONNE[m.id]] ?? m.time }));
 }
 
 export function addManualMedication(med: Omit<ManualMedication, 'id'>): void {

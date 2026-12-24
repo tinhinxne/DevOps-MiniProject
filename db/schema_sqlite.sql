@@ -22,15 +22,6 @@ CREATE TABLE utilisateur (
     email       TEXT NOT NULL UNIQUE
 );
 
-
--- Section 2, juste après CREATE TABLE utilisateur (...)
-CREATE TABLE utilisateur_role (
-   utilisateur_id TEXT NOT NULL REFERENCES utilisateur(id) ON DELETE CASCADE,
-role           TEXT NOT NULL CHECK (role IN ('PATIENT','AIDANT')),
-created_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
-    PRIMARY KEY (utilisateur_id, role)
-);
-
 CREATE TABLE parametre_notif (
     utilisateur_id    TEXT PRIMARY KEY REFERENCES utilisateur(id) ON DELETE CASCADE,
     rappels_prise     INTEGER NOT NULL DEFAULT 1 CHECK (rappels_prise IN (0,1)),
@@ -77,10 +68,7 @@ CREATE TABLE proche_notifie (
     prenom     TEXT NOT NULL,
     contact    TEXT NOT NULL,
     canal      TEXT NOT NULL CHECK (canal IN ('EMAIL','WHATSAPP')),
-    relation   TEXT,
-    statut     TEXT NOT NULL DEFAULT 'EN_ATTENTE' CHECK (statut IN ('EN_ATTENTE','ACCEPTE','REFUSE')),
-    token      TEXT,                                   -- UUID de l'invitation (unicité : index idx_proche_token)
-    repondu_le TEXT
+    relation   TEXT
 );
 
 -- ---------------------------------------------------------------------
@@ -102,11 +90,7 @@ CREATE TABLE rendez_vous (
     date_rdv     TEXT NOT NULL,
     lieu         TEXT,
     notes        TEXT,
-    rappel_actif INTEGER NOT NULL DEFAULT 1 CHECK (rappel_actif IN (0,1)),
-    rappel       TEXT,
-    rappel_jour  TEXT CHECK (rappel_jour IN ('MEME_JOUR','1J','2J')),
-    rappel_heure TEXT,
-    rappel_le    TEXT
+    rappel_actif INTEGER NOT NULL DEFAULT 1 CHECK (rappel_actif IN (0,1))
 );
 
 CREATE TABLE note (
@@ -115,7 +99,6 @@ CREATE TABLE note (
     rendez_vous_id TEXT REFERENCES rendez_vous(id) ON DELETE SET NULL,
     type           TEXT NOT NULL CHECK (type IN ('QUESTION','MEMO')),
     contenu        TEXT NOT NULL,
-    fait           INTEGER NOT NULL DEFAULT 0 CHECK (fait IN (0,1)),
     date_creation  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
 );
 
@@ -123,19 +106,19 @@ CREATE TABLE note (
 --  3. Ordonnances, médicaments (copie en lecture seule du serveur), traitements
 -- ---------------------------------------------------------------------
 CREATE TABLE ordonnance (
-    id              TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
+    id              TEXT PRIMARY KEY,
     patient_id      TEXT NOT NULL REFERENCES patient(id) ON DELETE CASCADE,
     titre           TEXT,
     note            TEXT,
-    medecin_id      TEXT REFERENCES medecin(id) ON DELETE SET NULL,
-    date_emission   TEXT,
+    date_emission   TEXT,   -- 'YYYY-MM-DD'
     photo_url       TEXT,
-    date_expiration TEXT,
+    date_expiration TEXT,   -- 'YYYY-MM-DD'
     CHECK (date_expiration IS NULL OR date_emission IS NULL OR date_expiration >= date_emission)
 );
 
 CREATE TABLE medicament (
     id              TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
+        medecin_id      TEXT REFERENCES medecin(id) ON DELETE SET NULL,
     nom_commercial  TEXT NOT NULL,
     dci             TEXT,
     dosage          TEXT,
@@ -232,5 +215,3 @@ CREATE INDEX idx_prise_traitement_date  ON prise(traitement_id, date_prevue);
 CREATE INDEX idx_prise_statut           ON prise(statut);
 CREATE INDEX idx_notification_patient   ON notification(patient_id, date_envoi);
 CREATE INDEX idx_opsync_etat            ON operation_sync(etat, horodatage);
-CREATE INDEX idx_ordonnance_medecin     ON ordonnance(medecin_id);
-CREATE UNIQUE INDEX idx_proche_token    ON proche_notifie(token);

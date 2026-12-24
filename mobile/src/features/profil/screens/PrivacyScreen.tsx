@@ -1,8 +1,5 @@
-
-import { useState, useEffect } from 'react';
-
+import { useState } from 'react';
 import {
-  ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
   Platform,
@@ -16,19 +13,9 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
 import { colors, spacing } from '@/theme';
-
-import { ApiError, getPartage, setPartage ,logout } from '@/utils/api';
-
-
-import { changerMotDePasse, preparerExportPdf, supprimerCompte, telechargerMesDonnees } from '@/utils/compte';
-
-import { messageErreurExport, partagerTexte, partagerUri } from '@/utils/partage';
 import { SubPageHeader } from '../../../components/SubPageHeader';
-import { getAidants } from '@/utils/compte';
-import { useRouter, type Href } from 'expo-router';
-import { viderRappels } from '@/utils/rappels';
-
 
 const BORDER = '#D6E6F5';
 const FIELD_BG = '#F4F8FD';
@@ -37,32 +24,13 @@ const MIN_LENGTH = 8;
 export default function PrivacyScreen() {
   const insets = useSafeAreaInsets();
 
-  const router = useRouter();
-
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
   const [confirm, setConfirm] = useState('');
   const [error, setError] = useState<string | null>(null);
-    const [sharing, setSharing] = useState<boolean | null>(null); // null = pas encore chargé
-  const [saving, setSaving] = useState(false);
-  const [exporting, setExporting] = useState(false);
-    useEffect(() => {
-    getPartage().then(setSharing).catch(() => setSharing(null));
-  }, []);
+  const [sharing, setSharing] = useState(true);
 
-  const onToggleSharing = async (valeur: boolean) => {
-    const avant = sharing;
-    setSharing(valeur);
-    try {
-      await setPartage(valeur);
-    } catch (e) {
-      setSharing(avant);
-      Alert.alert('Partage non modifié', e instanceof ApiError ? e.message : 'Réessayez plus tard.');
-    }
-  };
-
-  const onUpdatePassword = async () => {
-    if (saving) return;
+  const onUpdatePassword = () => {
     if (!current) return setError('Saisissez votre mot de passe actuel.');
     if (next.length < MIN_LENGTH) {
       return setError(`Le nouveau mot de passe doit contenir au moins ${MIN_LENGTH} caractères.`);
@@ -70,101 +38,29 @@ export default function PrivacyScreen() {
     if (next !== confirm) return setError('La confirmation ne correspond pas au nouveau mot de passe.');
 
     setError(null);
-    setSaving(true);
-    try {
-      await changerMotDePasse(current, next);
-      setCurrent('');
-      setNext('');
-      setConfirm('');
-      Alert.alert('Mot de passe mis à jour');
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'Mise à jour impossible. Réessayez.');
-    } finally {
-      setSaving(false);
-    }
+    // TODO : appeler le service de changement de mot de passe
+    setCurrent('');
+    setNext('');
+    setConfirm('');
+    Alert.alert('Mot de passe mis à jour');
   };
 
-  // Export lisible : PDF (expo-print) puis menu de partage du téléphone
-  const exporterPdf = async () => {
-    if (exporting) return;
-    setExporting(true);
-    try {
-      const { html } = await preparerExportPdf();
-      const Print = await import('expo-print');
-      const { uri } = await Print.printToFileAsync({ html });
-      await partagerUri(uri, 'application/pdf', 'com.adobe.pdf');
-    } catch (e) {
-      Alert.alert('Export impossible', e instanceof ApiError ? e.message : messageErreurExport(e));
-    } finally {
-      setExporting(false);
-    }
+  const onDeleteAccount = () => {
+    Alert.alert(
+      'Supprimer mon compte',
+      'Toutes vos données seront supprimées définitivement. Cette action est irréversible.',
+      [
+        { text: 'Annuler', style: 'cancel' },
+        {
+          text: 'Supprimer',
+          style: 'destructive',
+          onPress: () => {
+            // TODO : appeler le service de suppression de compte puis rediriger vers le login
+          },
+        },
+      ],
+    );
   };
-
-  // Export technique : fichier JSON brut (portabilité des données)
-  const exporterJson = async () => {
-    if (exporting) return;
-    setExporting(true);
-    try {
-      const { nom, contenu } = await telechargerMesDonnees();
-      await partagerTexte(nom, contenu, 'application/json', 'public.json');
-    } catch (e) {
-      Alert.alert('Export impossible', e instanceof ApiError ? e.message : messageErreurExport(e));
-    } finally {
-      setExporting(false);
-    }
-  };
-
-  // Le PDF est proposé en premier ; le JSON reste disponible pour un usage technique
-  const onExportData = () => {
-    if (exporting) return;
-    Alert.alert('Exporter mes données', 'Dans quel format ?', [
-      { text: 'PDF (lisible)', onPress: exporterPdf },
-      { text: 'JSON (technique)', onPress: exporterJson },
-      { text: 'Annuler', style: 'cancel' },
-    ]);
-  };
-
-
-    
-
-  const supprimer = async () => {
-  try {
-    await supprimerCompte();
-  } catch (e) {
-    const msg = e instanceof ApiError ? e.message : 'Suppression impossible. Réessayez.';
-    if (Platform.OS === 'web') window.alert(msg);
-    else Alert.alert('Erreur', msg);
-    return;
-  }
-  // Compte supprimé : on nettoie le téléphone
-  try {
-    await viderRappels();
-    await logout();
-  } finally {
-    router.replace('/login' as Href);
-  }
-};
-
-const onDeleteAccount = () => {
-  const message = 'Toutes vos données seront supprimées définitivement. Cette action est irréversible.';
-  if (Platform.OS === 'web') {
-    if (window.confirm(message)) supprimer();
-    return;
-  }
-  Alert.alert('Supprimer mon compte', message, [
-    { text: 'Annuler', style: 'cancel' },
-    { text: 'Supprimer', style: 'destructive', onPress: supprimer },
-  ]);
-};
-
-
-const [aidant, setAidant] = useState<string | null>(null);
-useEffect(() => {
-  getAidants().then((d) => setAidant(d.aidants[0]?.prenom ?? null)).catch(() => {});
-}, []);
-
-
-
 
   return (
     <KeyboardAvoidingView
@@ -222,13 +118,10 @@ useEffect(() => {
           {error ? <Text style={styles.error}>{error}</Text> : null}
 
           <Pressable
-            style={({ pressed }) => [styles.primaryBtn, (pressed || saving) && { opacity: 0.6 }]}
+            style={({ pressed }) => [styles.primaryBtn, pressed && { opacity: 0.85 }]}
             onPress={onUpdatePassword}
-            disabled={saving}
             accessibilityRole="button">
-            <Text style={styles.primaryText}>
-              {saving ? 'Mise à jour…' : 'Mettre à jour le mot de passe'}
-            </Text>
+            <Text style={styles.primaryText}>Mettre à jour le mot de passe</Text>
           </Pressable>
         </View>
 
@@ -240,42 +133,32 @@ useEffect(() => {
               <Ionicons name="heart-outline" size={18} color={colors.logoBlue} />
             </View>
             <View style={styles.rowText}>
-                        
               <Text style={styles.rowTitle}>Partage avec mon aidante</Text>
-
-              <Text style={styles.rowSub}>Alertes et messages envoyés par e-mail</Text>
-
-              <Text style={styles.rowSub}>{aidant ? `${aidant} reçoit mes alertes d'oubli` : 'Aucun aidant'}</Text>
-
+              {/* TODO : remplacer "Sophie" par profile.caregiver.name */}
+              <Text style={styles.rowSub}>Sophie voit mes prises (lecture seule)</Text>
             </View>
             <Switch
-              value={sharing ?? false}
-              disabled={sharing === null}
-              onValueChange={onToggleSharing}
+              value={sharing}
+              onValueChange={setSharing}
               trackColor={{ false: '#94A3B8', true: colors.logoBlue }}
               thumbColor="#FFFFFF"
             />
           </View>
 
           <Pressable
-            style={[styles.row, exporting && { opacity: 0.6 }]}
-            onPress={onExportData}
-            disabled={exporting}
+            style={styles.row}
+            onPress={() => {
+              // TODO : générer et exporter l'historique en PDF
+            }}
             accessibilityRole="button">
             <View style={styles.iconBox}>
               <Ionicons name="download-outline" size={18} color={colors.logoBlue} />
             </View>
             <View style={styles.rowText}>
               <Text style={styles.rowTitle}>Exporter mes données</Text>
-              <Text style={styles.rowSub}>
-                Compte, traitements, prises, rendez-vous… (PDF ou JSON)
-              </Text>
+              <Text style={styles.rowSub}>Historique des prises au format PDF</Text>
             </View>
-            {exporting ? (
-              <ActivityIndicator color="#64748B" />
-            ) : (
-              <Ionicons name="chevron-forward" size={18} color="#64748B" />
-            )}
+            <Ionicons name="chevron-forward" size={18} color="#64748B" />
           </Pressable>
         </View>
 
