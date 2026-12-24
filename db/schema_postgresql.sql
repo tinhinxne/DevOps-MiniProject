@@ -106,7 +106,8 @@ CREATE TABLE proche_notifie (
     relation   VARCHAR(50),
     statut     statut_invitation NOT NULL DEFAULT 'EN_ATTENTE',
     token      UUID NOT NULL DEFAULT gen_random_uuid() UNIQUE,
-    repondu_le TIMESTAMPTZ
+    repondu_le TIMESTAMPTZ,
+    derniere_alerte_le TIMESTAMPTZ
 );
 -- ---------------------------------------------------------------------
 --  3. Médecins, rendez-vous, notes
