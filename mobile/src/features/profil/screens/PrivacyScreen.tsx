@@ -17,6 +17,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, spacing } from '@/theme';
+import { alerterErreur } from '@/utils/erreurs';
 
 import { ApiError, getPartage, setPartage ,logout } from '@/utils/api';
 
@@ -57,7 +58,7 @@ export default function PrivacyScreen() {
       await setPartage(valeur);
     } catch (e) {
       setSharing(avant);
-      Alert.alert('Partage non modifié', e instanceof ApiError ? e.message : 'Réessayez plus tard.');
+      alerterErreur(e, 'Partage non modifié');
     }
   };
 
@@ -94,7 +95,8 @@ export default function PrivacyScreen() {
       const { uri } = await Print.printToFileAsync({ html });
       await partagerUri(uri, 'application/pdf', 'com.adobe.pdf');
     } catch (e) {
-      Alert.alert('Export impossible', e instanceof ApiError ? e.message : messageErreurExport(e));
+      if (e instanceof ApiError) alerterErreur(e, 'Export impossible');
+      else Alert.alert('Export impossible', messageErreurExport(e));
     } finally {
       setExporting(false);
     }
@@ -108,7 +110,8 @@ export default function PrivacyScreen() {
       const { nom, contenu } = await telechargerMesDonnees();
       await partagerTexte(nom, contenu, 'application/json', 'public.json');
     } catch (e) {
-      Alert.alert('Export impossible', e instanceof ApiError ? e.message : messageErreurExport(e));
+      if (e instanceof ApiError) alerterErreur(e, 'Export impossible');
+      else Alert.alert('Export impossible', messageErreurExport(e));
     } finally {
       setExporting(false);
     }
@@ -131,9 +134,7 @@ export default function PrivacyScreen() {
   try {
     await supprimerCompte();
   } catch (e) {
-    const msg = e instanceof ApiError ? e.message : 'Suppression impossible. Réessayez.';
-    if (Platform.OS === 'web') window.alert(msg);
-    else Alert.alert('Erreur', msg);
+    alerterErreur(e, 'Suppression impossible');
     return;
   }
   // Compte supprimé : on nettoie le téléphone

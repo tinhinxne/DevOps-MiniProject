@@ -514,7 +514,7 @@ async function lirePatientsSuivisLocal(): Promise<Patient[]> {
     [session.userId],
   );
   // Rien de synchronisé : on garde le message « serveur injoignable » plutôt qu'une liste vide
-  if (!rows.length) throw new ApiError('Impossible de contacter le serveur.', 0, 'RESEAU');
+  if (!rows.length) throw new ApiError('Pas de connexion Internet. Vérifiez votre Wi-Fi ou vos données mobiles, puis réessayez.', 0, 'RESEAU');
   return rows;
 }
 
@@ -1235,7 +1235,7 @@ async function recopierMedical(db: SQLiteDatabase, id: string, m: MedicalProfile
 async function lireMedicalLocal(id: string): Promise<MedicalProfile> {
   const db = await openDb();
   const p = await db.getFirstAsync<any>('SELECT * FROM patient WHERE id = ?', [id]);
-  if (!p) throw new Error('Profil pas encore synchronisé');
+  if (!p) throw new Error('Connectez-vous à Internet une première fois pour charger votre profil.');
   const h = await db.getFirstAsync<any>('SELECT * FROM habitudes_repas WHERE patient_id = ?', [id]);
   return {
     person: { prenom: p.prenom, nom: p.nom },

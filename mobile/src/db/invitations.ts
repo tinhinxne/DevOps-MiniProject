@@ -63,7 +63,7 @@ export async function envoyerInvitationsEnAttente(): Promise<void> {
         if (status !== 409) {
           Alert.alert(
             'Invitation refusée',
-            `${invitation.contact} : ${e instanceof Error ? e.message : 'refus du serveur'}`,
+            `${invitation.contact} : ${e instanceof Error ? e.message : 'invitation non envoyée'}`,
           );
         }
       }

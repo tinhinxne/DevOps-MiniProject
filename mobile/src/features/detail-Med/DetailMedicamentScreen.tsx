@@ -90,7 +90,7 @@ export function DetailMedicamentScreen() {
             versDetail(
               t,o
                ? `Ordonnance : ${o.titre || `du ${frIso(o.dateEmission)}`}`
-               : ords ? 'Saisie manuelle' : 'Origine indisponible hors ligne',
+               : ords ? 'Saisie manuelle' : 'Origine non disponible sans connexion',
             ),
           );
         } catch (e) {

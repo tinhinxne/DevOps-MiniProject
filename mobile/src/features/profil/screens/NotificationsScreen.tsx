@@ -1,11 +1,12 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { colors, spacing } from '@/theme';
+import { lireReglages, REGLAGES_DEFAUT, replanifier, sauverReglages, type Reglages } from '@/utils/rappels';
 import { SubPageHeader } from '../../../components/SubPageHeader';
 
 type IconName = keyof typeof Ionicons.glyphMap;
@@ -94,18 +95,25 @@ function AppSwitch({ value, onChange }: { value: boolean; onChange: (v: boolean)
 
 export default function NotificationsScreen() {
   const insets = useSafeAreaInsets();
+  const router = useRouter();
 
   // Le mode est envoyé par ProfilScreen : 'aidant' ou 'patient'
   const { mode } = useLocalSearchParams<{ mode?: string }>();
   const isAidant = mode === 'aidant';
 
-  // TODO : charger / sauvegarder ces réglages (API ou stockage local)
-  const [intakeReminders, setIntakeReminders] = useState(true);
-  const [soundVibration, setSoundVibration] = useState(true);
-  const [dailySummary, setDailySummary] = useState(false);
-  const [delay, setDelay] = useState(10);
-  const [repeatCount, setRepeatCount] = useState(3);
+  const [reglages, setReglages] = useState<Reglages>(REGLAGES_DEFAUT);
   const [missedAlert, setMissedAlert] = useState(true);
+
+  useEffect(() => {
+    lireReglages().then(setReglages).catch(() => {});
+  }, []);
+
+  // Enregistré sur le téléphone, puis les rappels sont reprogrammés (marche sans connexion)
+  const changer = (modif: Partial<Reglages>) => {
+    const n = { ...reglages, ...modif };
+    setReglages(n);
+    sauverReglages(n).then(replanifier).catch(() => {});
+  };
 
   return (
     <ScrollView
@@ -127,13 +135,13 @@ export default function NotificationsScreen() {
               ? "Notification à l'heure du médicament de vos proches"
               : "Notification à l'heure du médicament"
           }
-          right={<AppSwitch value={intakeReminders} onChange={setIntakeReminders} />}
+          right={<AppSwitch value={reglages.rappels} onChange={(v) => changer({ rappels: v })} />}
         />
         <Row
           icon="volume-medium-outline"
           title="Son et vibration"
           subtitle="Alerte sonore sur le téléphone"
-          right={<AppSwitch value={soundVibration} onChange={setSoundVibration} />}
+          right={<AppSwitch value={reglages.son} onChange={(v) => changer({ son: v })} />}
         />
         <Row
           icon="calendar-outline"
@@ -141,19 +149,19 @@ export default function NotificationsScreen() {
           subtitle={
             isAidant ? 'Bilan des prises de vos proches chaque soir' : 'Bilan des prises chaque soir'
           }
-          right={<AppSwitch value={dailySummary} onChange={setDailySummary} />}
+          right={<AppSwitch value={reglages.resume} onChange={(v) => changer({ resume: v })} />}
         />
         <Row
           icon="time-outline"
           title={isAidant ? 'Délai avant alerte' : 'Délai avant relance'}
           subtitle={isAidant ? "Si la prise n'est pas validée par la personne" : "Si la prise n'est pas validée"}
-          right={<Stepper value={delay} unit="min" min={5} max={60} step={5} onChange={setDelay} />}
+          right={<Stepper value={reglages.delai} unit="min" min={5} max={60} step={5} onChange={(v) => changer({ delai: v })} />}
         />
         <Row
           icon="time-outline"
           title="Nombre de rappels"
           subtitle="Nombre de rappels avant l'arrêt des alertes"
-          right={<Stepper value={repeatCount} min={1} max={10} onChange={setRepeatCount} />}
+          right={<Stepper value={reglages.nb} min={1} max={10} onChange={(v) => changer({ nb: v })} />}
           isLast
         />
       </View>
@@ -166,17 +174,15 @@ export default function NotificationsScreen() {
               icon="warning-outline"
               tone="green"
               title="Alerte d'oublis répétés"
-              subtitle="Prévenir Sophie après plusieurs oublis"
+              subtitle="Prévenir mon aidant après plusieurs oublis"
               right={<AppSwitch value={missedAlert} onChange={setMissedAlert} />}
             />
             <Row
               icon="download-outline"
               title="Exporter mes données"
-              subtitle="Envoyer l'historique des prises au format PDF à mon aidante"
+              subtitle="PDF à partager (avec connexion)"
               right={<Ionicons name="chevron-forward" size={18} color="#64748B" />}
-              onPress={() => {
-                // TODO : générer et envoyer le PDF
-              }}
+              onPress={() => router.push('/profil-confidentialite' as Href)}
               isLast
             />
           </View>

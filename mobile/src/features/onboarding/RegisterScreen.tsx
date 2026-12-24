@@ -97,7 +97,7 @@ export function RegisterScreen() {
           setNeedPassword(true);
           setError('Session expirée : entrez votre mot de passe.');
         } else {
-          setError(e.message || 'Impossible de contacter le serveur.');
+          setError(e.message || 'Une erreur est survenue. Réessayez.');
         }
       } finally {
         setLoading(false);
@@ -142,7 +142,7 @@ export function RegisterScreen() {
       // Proche -> choix des patients suivis (skippable) ; Ma santé -> accueil
       router.replace(mode === 'aidant' ? '/patient-suivi' : '/(tabs)');
     } catch (e: any) {
-      setError(e.message || 'Impossible de contacter le serveur.');
+      setError(e.message || 'Une erreur est survenue. Réessayez.');
     } finally {
       setLoading(false);
     }
