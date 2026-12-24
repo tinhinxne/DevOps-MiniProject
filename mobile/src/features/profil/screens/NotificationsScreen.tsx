@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { colors, spacing } from '@/theme';
+import { alerterErreur } from '@/utils/erreurs';
 import { lireReglages, REGLAGES_DEFAUT, replanifier, sauverReglages, type Reglages } from '@/utils/rappels';
 import { SubPageHeader } from '../../../components/SubPageHeader';
+import { getPartage, setPartage } from '../../../utils/api';
 
 type IconName = keyof typeof Ionicons.glyphMap;
 
@@ -101,18 +103,38 @@ export default function NotificationsScreen() {
   const { mode } = useLocalSearchParams<{ mode?: string }>();
   const isAidant = mode === 'aidant';
 
+  // Réglages de rappel : enregistrés sur le téléphone (marche sans connexion)
   const [reglages, setReglages] = useState<Reglages>(REGLAGES_DEFAUT);
-  const [missedAlert, setMissedAlert] = useState(true);
+  const [pret, setPret] = useState(false);
+  // Alerte à l'aidant : enregistrée sur le serveur
+  const [missedAlert, setMissedAlert] = useState(false);
 
   useEffect(() => {
-    lireReglages().then(setReglages).catch(() => {});
-  }, []);
+    lireReglages().then((r) => {
+      setReglages(r);
+      setPret(true);
+    });
+    if (!isAidant) {
+      getPartage()
+        .then(setMissedAlert)
+        .catch(() => {});
+    }
+  }, [isAidant]);
 
-  // Enregistré sur le téléphone, puis les rappels sont reprogrammés (marche sans connexion)
-  const changer = (modif: Partial<Reglages>) => {
-    const n = { ...reglages, ...modif };
-    setReglages(n);
-    sauverReglages(n).then(replanifier).catch(() => {});
+  const changer = (partiel: Partial<Reglages>) => {
+    if (!pret) return; // évite d'écraser les réglages avant leur lecture
+    const suivant = { ...reglages, ...partiel };
+    setReglages(suivant);
+    sauverReglages(suivant)
+      .then(replanifier)
+      .catch(() => Alert.alert('Erreur', 'Réglage non appliqué.'));
+  };
+  const changerAlerte = (actif: boolean) => {
+    setMissedAlert(actif);
+    setPartage(actif).catch((e) => {
+      setMissedAlert(!actif);
+      alerterErreur(e, 'Réglage non enregistré');
+    });
   };
 
   return (
@@ -174,8 +196,8 @@ export default function NotificationsScreen() {
               icon="warning-outline"
               tone="green"
               title="Alerte d'oublis répétés"
-              subtitle="Prévenir mon aidant après plusieurs oublis"
-              right={<AppSwitch value={missedAlert} onChange={setMissedAlert} />}
+              subtitle="Prévenir mon aidant par e-mail"
+              right={<AppSwitch value={missedAlert} onChange={changerAlerte} />}
             />
             <Row
               icon="download-outline"
