@@ -1,0 +1,80 @@
+diff -ru a/mobile/src/db/schema.ts b/mobile/src/db/schema.ts
+--- a/mobile/src/db/schema.ts	2026-12-24 19:30:55.736912224 +0000
++++ b/mobile/src/db/schema.ts	2026-12-24 19:31:48.559944617 +0000
+@@ -235,11 +235,18 @@
+ CREATE INDEX idx_opsync_etat            ON operation_sync(etat, horodatage);
+ CREATE INDEX idx_ordonnance_medecin     ON ordonnance(medecin_id);
+ CREATE UNIQUE INDEX idx_proche_token    ON proche_notifie(token);
++
++-- Messages à l'aidant écrits sur ce téléphone, envoyés par la file de synchronisation
++CREATE TABLE IF NOT EXISTS message_aidant (
++  id             TEXT PRIMARY KEY,
++  utilisateur_id TEXT NOT NULL,
++  contenu        TEXT NOT NULL
++);
+ `;
+ 
+ // Version du schéma (PRAGMA user_version). À incrémenter à chaque changement,
+ // et à refléter dans MIGRATIONS pour les téléphones déjà installés.
+-export const SCHEMA_VERSION = 3;
++export const SCHEMA_VERSION = 4;
+ 
+ // Migrations pour passer de (version - 1) à version, sur une base existante.
+ // (Une installation neuve reçoit directement SCHEMA complet.)
+@@ -265,4 +272,12 @@
+     ALTER TABLE rendez_vous ADD COLUMN rappel_le TEXT;
+     ALTER TABLE note ADD COLUMN fait INTEGER NOT NULL DEFAULT 0 CHECK (fait IN (0,1));
+   `,
++  // v3 -> v4 : messages à l'aidant en attente d'envoi
++  4: `
++    CREATE TABLE IF NOT EXISTS message_aidant (
++      id             TEXT PRIMARY KEY,
++      utilisateur_id TEXT NOT NULL,
++      contenu        TEXT NOT NULL
++    );
++  `,
+ };
+\ No newline at end of file
+diff -ru a/mobile/src/db/sync.ts b/mobile/src/db/sync.ts
+--- a/mobile/src/db/sync.ts	2026-12-24 19:30:55.736931884 +0000
++++ b/mobile/src/db/sync.ts	2026-12-24 19:31:48.559960526 +0000
+@@ -995,6 +995,14 @@
+     await supprimerPhotoEnAttente(o.id);
+     return;
+   }
++  if (op.entite === 'message') {
++    const msg = await db.getFirstAsync<{ contenu: string }>(
++      'SELECT contenu FROM message_aidant WHERE id = ?',
++      [op.entite_id],
++    );
++    if (msg) await posterMessageAidant(op.entite_id, msg.contenu);
++    return;
++  }
+   throw new ApiError('Entité non gérée', 400); // → marquée ERREUR par l'appelant
+ }
+ 
+@@ -1057,6 +1065,7 @@
+   const verbe =
+     op.operation === 'CREATE' ? 'Création' : op.operation === 'DELETE' ? 'Suppression' : 'Modification';
+       if (op.entite === 'ordonnance') return `${verbe} d'une ordonnance`;
++  if (op.entite === 'message') return "Message à l'aidant";
+ 
+   if (op.entite === 'note') {
+     const n = await db.getFirstAsync<{ contenu: string }>(
+@@ -1130,7 +1139,7 @@
+     [opId],
+   );
+   if (!op) return;
+-  const tables: Record<string, string> = { note: 'note', rendez_vous: 'rendez_vous', prise: 'prise',traitement: 'traitement',medecin: 'medecin',ordonnance: 'ordonnance'};
++  const tables: Record<string, string> = { note: 'note', rendez_vous: 'rendez_vous', prise: 'prise',traitement: 'traitement',medecin: 'medecin',ordonnance: 'ordonnance', message: 'message_aidant'};
+   await db.withTransactionAsync(async () => {
+     if (op.operation === 'CREATE' && tables[op.entite]) {
+       await db.runAsync(`DELETE FROM ${tables[op.entite]} WHERE id = ?`, [op.entite_id]);
+@@ -1163,6 +1172,7 @@
+   const db = await openDb();
+   await db.withTransactionAsync(async () => {
+     await db.runAsync('DELETE FROM operation_sync');
++    await db.runAsync('DELETE FROM message_aidant');
+     await db.runAsync('DELETE FROM utilisateur'); // cascade : paramètres, rôles, accompagnement, profil patient
+     await db.runAsync('DELETE FROM patient');     // cascade : traitements, rappels, prises, rdv, notes, médecins
+     await db.runAsync('DELETE FROM medicament');

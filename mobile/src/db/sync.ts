@@ -514,7 +514,7 @@ async function lirePatientsSuivisLocal(): Promise<Patient[]> {
     [session.userId],
   );
   // Rien de synchronisé : on garde le message « serveur injoignable » plutôt qu'une liste vide
-  if (!rows.length) throw new ApiError('Impossible de contacter le serveur.', 0, 'RESEAU');
+  if (!rows.length) throw new ApiError('Pas de connexion Internet. Vérifiez votre Wi-Fi ou vos données mobiles, puis réessayez.', 0, 'RESEAU');
   return rows;
 }
 
@@ -995,6 +995,14 @@ async function envoyer(db: SQLiteDatabase, op: OpEnFile): Promise<void> {
     await supprimerPhotoEnAttente(o.id);
     return;
   }
+  if (op.entite === 'message') {
+    const msg = await db.getFirstAsync<{ contenu: string }>(
+      'SELECT contenu FROM message_aidant WHERE id = ?',
+      [op.entite_id],
+    );
+    if (msg) await posterMessageAidant(op.entite_id, msg.contenu);
+    return;
+  }
   throw new ApiError('Entité non gérée', 400); // → marquée ERREUR par l'appelant
 }
 
@@ -1057,6 +1065,7 @@ async function decrire(db: SQLiteDatabase, op: OpEnFile): Promise<string> {
   const verbe =
     op.operation === 'CREATE' ? 'Création' : op.operation === 'DELETE' ? 'Suppression' : 'Modification';
       if (op.entite === 'ordonnance') return `${verbe} d'une ordonnance`;
+  if (op.entite === 'message') return "Message à l'aidant";
 
   if (op.entite === 'note') {
     const n = await db.getFirstAsync<{ contenu: string }>(
@@ -1130,7 +1139,7 @@ export async function abandonnerOperation(opId: string): Promise<void> {
     [opId],
   );
   if (!op) return;
-  const tables: Record<string, string> = { note: 'note', rendez_vous: 'rendez_vous', prise: 'prise',traitement: 'traitement',medecin: 'medecin',ordonnance: 'ordonnance'};
+  const tables: Record<string, string> = { note: 'note', rendez_vous: 'rendez_vous', prise: 'prise',traitement: 'traitement',medecin: 'medecin',ordonnance: 'ordonnance', message: 'message_aidant'};
   await db.withTransactionAsync(async () => {
     if (op.operation === 'CREATE' && tables[op.entite]) {
       await db.runAsync(`DELETE FROM ${tables[op.entite]} WHERE id = ?`, [op.entite_id]);
@@ -1163,6 +1172,7 @@ export async function viderBaseLocale(): Promise<void> {
   const db = await openDb();
   await db.withTransactionAsync(async () => {
     await db.runAsync('DELETE FROM operation_sync');
+    await db.runAsync('DELETE FROM message_aidant');
     await db.runAsync('DELETE FROM utilisateur'); // cascade : paramètres, rôles, accompagnement, profil patient
     await db.runAsync('DELETE FROM patient');     // cascade : traitements, rappels, prises, rdv, notes, médecins
     await db.runAsync('DELETE FROM medicament');
@@ -1235,7 +1245,7 @@ async function recopierMedical(db: SQLiteDatabase, id: string, m: MedicalProfile
 async function lireMedicalLocal(id: string): Promise<MedicalProfile> {
   const db = await openDb();
   const p = await db.getFirstAsync<any>('SELECT * FROM patient WHERE id = ?', [id]);
-  if (!p) throw new Error('Profil pas encore synchronisé');
+  if (!p) throw new Error('Connectez-vous à Internet une première fois pour charger votre profil.');
   const h = await db.getFirstAsync<any>('SELECT * FROM habitudes_repas WHERE patient_id = ?', [id]);
   return {
     person: { prenom: p.prenom, nom: p.nom },

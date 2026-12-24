@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Alert, Platform, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { useRouter, type Href } from 'expo-router';
 import { logout } from '../../../utils/api';
-import { viderRappels } from '../../../utils/rappels';
+import { lireReglages, replanifierRdv, sauverReglages, viderRappels } from '../../../utils/rappels';
+import { alerterErreur } from '@/utils/erreurs';
 
 import { colors, spacing } from '@/theme';
 import { addSpace, ApiError, switchSpace, type NewPatient } from '@/utils/api';
@@ -26,11 +27,21 @@ export default function ProfilScreen() {
   const router = useRouter();
   const { profile, refresh } = useProfile();
   const { mode, setMode } = useMode();
-  const [appointmentReminder, setAppointmentReminder] = useState(false);
+  const [appointmentReminder, setAppointmentReminder] = useState(true);
   const [showAidantForm, setShowAidantForm] = useState(false);
   const [switching, setSwitching] = useState(false);
 
   const isAidant = mode === 'aidant';
+
+  useEffect(() => {
+    lireReglages().then((r) => setAppointmentReminder(r.rdv)).catch(() => {});
+  }, []);
+
+  const onToggleRdv = async (actif: boolean) => {
+    setAppointmentReminder(actif);
+    await sauverReglages({ ...(await lireReglages()), rdv: actif });
+    await replanifierRdv();
+  };
 
   // Crée l'espace manquant côté serveur, puis bascule dessus
   const createSpace = async (target: UsageMode, patients?: NewPatient[]) => {
@@ -51,7 +62,7 @@ export default function ProfilScreen() {
         // Espace aidant : on choisit la personne suivie (le patient mémorisé a été effacé)
         if (target === 'aidant') router.push('/patient-suivi' as Href);
       } catch (e) {
-        Alert.alert('Erreur', e instanceof ApiError ? e.message : 'Changement impossible.');
+        alerterErreur(e);
       } finally {
         setSwitching(false);
       }
@@ -78,7 +89,7 @@ export default function ProfilScreen() {
               await setMode('patient');
               await refresh();
             } else {
-              Alert.alert('Erreur', e instanceof ApiError ? e.message : 'Création impossible.');
+              alerterErreur(e);
             }
           } finally {
             setSwitching(false);
@@ -119,7 +130,7 @@ export default function ProfilScreen() {
   const reminderSwitch = (
     <Switch
       value={appointmentReminder}
-      onValueChange={setAppointmentReminder}
+      onValueChange={onToggleRdv}
       trackColor={{ false: profilExtras.switchOff, true: colors.success }}
       thumbColor="#FFFFFF"
     />
@@ -130,7 +141,7 @@ export default function ProfilScreen() {
       style={styles.root}
       contentContainerStyle={styles.content}
       showsVerticalScrollIndicator={false}>
-      <AppHeader />
+      <AppHeader onPressNotifications={() => router.push('/boite-notifications' as Href)} />
 
       {profile ? <UserCard profile={profile} /> : null}
 
@@ -195,7 +206,7 @@ export default function ProfilScreen() {
             />
             <MenuItem
               title="Rappel rendez-vous de vos proches"
-              subtitle={appointmentReminder ? 'Rappels activés pour vos proches' : 'Aucun rappel programmé'}
+              subtitle={appointmentReminder ? 'Rappels activés pour vos proches' : 'Rappels désactivés'}
               icon="calendar-outline"
               tone="aidant"
               isLast
@@ -212,7 +223,7 @@ export default function ProfilScreen() {
             />
             <MenuItem
               title="Rappel rendez-vous"
-              subtitle={appointmentReminder ? 'Rappel activé' : 'Aucun rappel programmé'}
+              subtitle={appointmentReminder ? 'Rappel activé' : 'Rappels désactivés'}
               icon="calendar-outline"
               tone="aidant"
               isLast
