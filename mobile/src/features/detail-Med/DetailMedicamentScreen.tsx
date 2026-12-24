@@ -5,7 +5,8 @@ import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-nati
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button, Card } from '../../components';
 import { colors, fontSize, radius, spacing } from '../../theme';
-import { listerOrdonnances, listerTraitements, supprimerTraitement } from '@/utils/api';
+import { getSelectedPatient, listerOrdonnances, listerTraitements } from '@/utils/api';
+import { avecRepli, lireTraitementsLocal, supprimerTraitementAvecRepli } from '@/db/sync';
 import type { TraitementApi } from '@/utils/api';
 
 const MOMENT: Record<string, string> = {
@@ -73,17 +74,23 @@ export function DetailMedicamentScreen() {
       let actif = true;
       (async () => {
         try {
-          const [traitements, ords] = await Promise.all([listerTraitements(), listerOrdonnances()]);
+         const p = await getSelectedPatient();
+         if (!p) return setErreur('Aucun patient sélectionné.');
+          const [traitements, ords] = await Promise.all([
+            avecRepli(() => listerTraitements(p.id), () => lireTraitementsLocal(p.id)),
+            listerOrdonnances(p.id).catch(() => null), // pas de copie locale des ordonnances
+          ]);
           if (!actif) return;
           const t = traitements.find((x) => x.id === id);
           if (!t) return setErreur('Médicament introuvable.');
-          const o = ords.find((x) => x.id === t.ordonnanceId);
+           const o = ords?.find((x) => x.id === t.ordonnanceId);
           setErreur(null);
           setTrait(t);
           setMed(
             versDetail(
-              t,
-              o ? `Ordonnance : ${o.titre || `du ${frIso(o.dateEmission)}`}` : 'Saisie manuelle',
+              t,o
+               ? `Ordonnance : ${o.titre || `du ${frIso(o.dateEmission)}`}`
+               : ords ? 'Saisie manuelle' : 'Origine indisponible hors ligne',
             ),
           );
         } catch (e) {
@@ -126,7 +133,7 @@ export function DetailMedicamentScreen() {
         onPress: async () => {
           try {
             if (!id) return;
-            await supprimerTraitement(id);
+            await supprimerTraitementAvecRepli(id);
             router.back();
           } catch (e) {
             Alert.alert(

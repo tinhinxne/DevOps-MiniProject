@@ -12,9 +12,9 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
-import { Href, useFocusEffect, useRouter } from 'expo-router';
+import { Href, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import * as SecureStore from 'expo-secure-store';
+import * as SecureStore from '@/utils/secureStore';
 import { planifierRappels , REGLAGES_DEFAUT, lireReglages, replanifier, sauverReglages } from '../../utils/rappels';
 
 import type { Reglages } from '@/utils/rappels';
@@ -26,16 +26,20 @@ import { colors, fontSize, radius, spacing } from '@/theme';
 import {
   creerMedecin,
   creerOrdonnance,
+  getSelectedPatient,
   listerMedecins,
   listerOrdonnances,
   listerTraitements,
   renouvelerOrdonnance,
 } from '@/utils/api';
 import type { Medecin, TraitementApi } from '@/utils/api';
+import { avecRepli, lireTraitementsLocal ,lireOrdonnancesLocal,listerMedecinsAvecRepli, addMedecinAvecRepli, creerOrdonnanceAvecRepli, lireOrdonnancesEnAttente} from '@/db/sync';
 import { ymd } from '@/utils/traitement';
+import { Medicament, Ordonnance } from './types';
 
-import { Medicament, Ordonnance } from './mock';
+import { photoEnCache } from '@/db/photoCache';
 import * as FileSystem from 'expo-file-system/legacy';
+
 type Onglet = 'ordonnances' | 'medicaments';
 
 const OPTIONS: { value: Onglet; label: string }[] = [
@@ -121,6 +125,7 @@ export function TraitementsScreen() {
   const [recherche, setRecherche] = useState('');
   const [liste, setListe] = useState<Ordonnance[]>([]);
   const [erreur, setErreur] = useState<string | null>(null);
+  const [horsLigne, setHorsLigne] = useState(false);
   const [medicaments, setMedicaments] = useState<Medicament[]>([]);
   const [envoi, setEnvoi] = useState(false);
   const [photoOuverte, setPhotoOuverte] = useState(false);
@@ -155,8 +160,21 @@ const maj = (p: Partial<Reglages>) => {
       setErreur(null);
       const token = await SecureStore.getItemAsync('token');
       photoHeaders = { Authorization: `Bearer ${token ?? ''}` };
-      const data = await listerOrdonnances();
+          const courant = await getSelectedPatient();
+      if (!courant) throw new Error('Aucun patient sélectionné.');
+      let coupe = false;
+      const recues = await avecRepli(
+        () => listerOrdonnances(courant.id),
+        () => {
+          coupe = true;
+          return lireOrdonnancesLocal(courant.id);
+        },
+      );
+            const attente = await lireOrdonnancesEnAttente(courant.id);
+      const data = [...attente.filter((a) => !recues.some((r) => r.id === a.id)), ...recues];
+      setHorsLigne(coupe);
      // dans charger(), remplace setListe(data.map(...)) par :
+       if (data) {
 setListe((prev) =>
   data.map((o): Ordonnance => {
     const expireLe = fr(o.dateExpiration);
@@ -177,7 +195,13 @@ setListe((prev) =>
     };
   }),
 );
-      const trait = await listerTraitements();
+}
+       const pat = await getSelectedPatient();
+      if (!pat) throw new Error('Aucun patient sélectionné.');
+      const trait = await avecRepli(
+        () => listerTraitements(pat.id),
+        () => lireTraitementsLocal(pat.id),
+      )
       setMedicaments(trait.map(versMedicament));
      
 planifierRappels(trait);   // <- ajoute
@@ -206,6 +230,7 @@ planifierRappels(trait);   // <- ajoute
   );
 
   const origine = (ordonnanceId: string) => {
+    if (horsLigne && liste.length === 0) return 'Origine indisponible hors ligne';
     const o = liste.find((x) => x.id === ordonnanceId);
     return o ? `Ordonnance : ${o.titre || `du ${o.delivreeLe}`}` : 'Saisie manuelle';
   };
@@ -252,7 +277,7 @@ planifierRappels(trait);   // <- ajoute
     setMedNom('');
     setMedSpec('');
     try {
-      const l = await listerMedecins();
+      const l = await listerMedecinsAvecRepli();
       setMedecins(l);
       setNouveauMed(l.length === 0); // aucun médecin -> saisie directe
     } catch {
@@ -282,7 +307,7 @@ planifierRappels(trait);   // <- ajoute
       let idMedecin = medecinId;
       let nomMedecin = medecins.find((m) => m.id === medecinId)?.nom;
       if (nouveauMed) {
-        const m = await creerMedecin(medNom.trim(), medSpec.trim());
+        const m = await addMedecinAvecRepli(medNom.trim(), medSpec.trim());
         idMedecin = m.id;
         nomMedecin = m.nom;
         // si l'envoi échoue ensuite, un nouvel essai réutilise ce médecin (pas de doublon)
@@ -290,7 +315,9 @@ planifierRappels(trait);   // <- ajoute
         setMedecinId(m.id);
         setNouveauMed(false);
       }
-      const created = await creerOrdonnance({
+      const created = await creerOrdonnanceAvecRepli({
+        uri: brouillon.uri,
+        medecinNom: nomMedecin!,
         imageBase64: brouillon.base64 ?? '',
         dateEmission: ymd(aujourdhui),
         dateExpiration: ymd(expire),
@@ -358,6 +385,36 @@ planifierRappels(trait);   // <- ajoute
     }
   };
 
+
+
+  // Arrivée depuis le « + » de la barre du bas (Une ordonnance) : on lance la caméra directement
+  const { scan, onglet: ongletDemande } = useLocalSearchParams<{ scan?: string; onglet?: Onglet }>();
+
+useFocusEffect(
+  useCallback(() => {
+    if (!ongletDemande) return;
+    router.setParams({ onglet: undefined });
+    setOnglet(ongletDemande);
+    setDetailId(null);
+  }, [ongletDemande, router]),
+);
+  useFocusEffect(
+    useCallback(() => {
+      if (!scan) return;
+      router.setParams({ scan: undefined }); // pour ne pas relancer la caméra à chaque retour
+      setOnglet('ordonnances');
+      setDetailId(null);
+      photographier();
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [scan]),
+  );
+
+
+
+
+
+
+
   const changerOnglet = (v: Onglet) => {
     setOnglet(v);
     setDetailId(null);
@@ -395,7 +452,7 @@ planifierRappels(trait);   // <- ajoute
               placeholderTextColor={colors.textLabel}
               style={[styles.input, { height: 80, textAlignVertical: 'top' }]}
             />
-                        <Text style={styles.medPoso}>Médecin</Text>
+             <Text style={styles.medPoso}>Médecin</Text>
             {!nouveauMed ? (
               <View style={styles.chips}>
                 {medecins.map((m) => (
@@ -514,7 +571,7 @@ planifierRappels(trait);   // <- ajoute
                               Valable jusqu&apos;au : {o.expireLe}
                             </Text>
                           </View>
-                                                <ExpirationBadge expireLe={o.expireLe} />
+                          <ExpirationBadge expireLe={o.expireLe} />
                         </>
                       )}
                       <Pressable
@@ -740,9 +797,8 @@ function PhotoPleine({ uri }: { uri: string }) {
   useEffect(() => {
     if (uri.startsWith('http')) {
       let annule = false;
-      const dest = FileSystem.cacheDirectory + uri.split('/ordonnances/')[1].replace('/', '_') + '.jpg';
-      FileSystem.downloadAsync(uri, dest, { headers: photoHeaders })
-        .then((r) => !annule && r.status === 200 && setLocal(r.uri))
+      photoEnCache(uri, photoHeaders)
+        .then((chemin) => !annule && chemin && setLocal(chemin))
         .catch(() => {});
       return () => {
         annule = true;
@@ -794,11 +850,10 @@ function MiniatureImage({ grande, uri }: { grande?: boolean; uri?: string }) {
   useEffect(() => {
     if (!uri || !uri.startsWith('http')) return;
     let annule = false;
-    const dest = FileSystem.cacheDirectory + uri.split('/ordonnances/')[1].replace('/', '_') + '.jpg';
-    FileSystem.downloadAsync(uri, dest, { headers: photoHeaders })
-      .then((r) => {
+    photoEnCache(uri, photoHeaders)
+      .then((chemin) => {
         if (annule) return;
-        if (r.status === 200) setLocal(r.uri);
+        if (chemin) setLocal(chemin);
         else setKo(true);
       })
       .catch((e) => {

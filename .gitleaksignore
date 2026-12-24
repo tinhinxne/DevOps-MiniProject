@@ -1,0 +1,3 @@
+# Faux positif : identifiant d'invitation fictif (UUID inventé) utilisé dans les tests, pas un secret.
+# Il reste dans l'historique de la PR #85 (commit fa95696), donc on l'ignore par empreinte.
+fa95696e57381a0c67b5d375844341c2b222da16:backend/tests/aidants.test.js:generic-api-key:14

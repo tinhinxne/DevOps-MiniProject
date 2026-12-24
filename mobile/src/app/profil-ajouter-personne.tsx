@@ -17,6 +17,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { colors, spacing } from '@/theme';
 import { addPatientsSuivis, ApiError, LIENS, type Lien } from '@/utils/api';
+
+import { filtrerLettres, validerNom } from '@/utils/validation';
+
 import { SubPageHeader } from '@/components/SubPageHeader';
 
 const BORDER = '#D6E6F5';
@@ -50,8 +53,18 @@ export default function AddFollowedPersonScreen() {
   };
 
   const onSave = async () => {
-    if (!canSave) return;
+   if (!canSave) return;
+    const erreur =
+      validerNom(prenom, 'Prénom') ||
+      validerNom(nom, 'Nom') ||
+      (needsPrecision ? validerNom(precision, 'Lien') : null);
+    if (erreur) {
+      setError(erreur);
+      return;
+    }
     setError(null);
+
+
     setSaving(true);
     try {
       await addPatientsSuivis([
@@ -101,7 +114,9 @@ export default function AddFollowedPersonScreen() {
             <TextInput
               style={styles.input}
               value={prenom}
-              onChangeText={setPrenom}
+              // onChangeText={setPrenom}
+            onChangeText={(t) => setPrenom(filtrerLettres(t))}
+
               autoCapitalize="words"
               placeholder="Prénom"
               placeholderTextColor="#94A3B8"
@@ -113,7 +128,7 @@ export default function AddFollowedPersonScreen() {
             <TextInput
               style={styles.input}
               value={nom}
-              onChangeText={setNom}
+            onChangeText={(t) => setNom(filtrerLettres(t))}
               autoCapitalize="words"
               placeholder="Nom"
               placeholderTextColor="#94A3B8"
@@ -145,7 +160,7 @@ export default function AddFollowedPersonScreen() {
               <TextInput
                 style={styles.input}
                 value={precision}
-                onChangeText={setPrecision}
+              onChangeText={(t) => setPrecision(filtrerLettres(t))}
                 placeholder="Ex. voisin, tante…"
                 placeholderTextColor="#94A3B8"
               />

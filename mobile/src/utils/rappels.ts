@@ -2,8 +2,9 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 
-import { getMode, getSelectedPatient, listerRendezVous, listerTraitementsRappels } from './api';
+import { getMode, getSelectedPatient, listerTraitementsRappels } from './api';
 import type { TraitementApi, TraitementRappelApi } from './api';
+import { listerRendezVousAvecRepli } from '@/db/sync';
 
 // ---------------------------------------------------------------------
 //  Réglages (écran Notifications) + statuts des prises, stockés sur le téléphone
@@ -86,7 +87,13 @@ export type Dose = {
   date: Date;
 };
 export type EtatDose = 'A_VENIR' | 'EN_ATTENTE' | 'PRIS' | 'OUBLIE' | 'REPORTE';
-export type DoseEtat = Dose & { etat: EtatDose; reporteJusqua?: Date };
+// oubliA : pour une prise « à confirmer », l'heure à laquelle elle sera marquée « oubliée » sans réponse
+// confirmeLe : pour une prise « prise », l'heure réelle de la confirmation (pas l'heure prévue)
+export type DoseEtat = Dose & { etat: EtatDose; reporteJusqua?: Date; oubliA?: Date; confirmeLe?: Date };
+
+// Délai de grâce avant qu'une prise sans réponse soit comptée « oubliée » (même valeur que le serveur :
+// DELAI_GRACE_MIN dans backend/src/lib/rapport.js et routes/prises.js). L'utilisateur n'a pas à le signaler.
+export const DELAI_GRACE_MIN = 120;
 
 // Toutes les prises d'un jour donné (traitement actif ce jour-là x ses rappels)
 export function dosesDuJour(traitements: TraitementApi[], jour: Date): Dose[] {
@@ -100,6 +107,9 @@ export function dosesDuJour(traitements: TraitementApi[], jour: Date): Dose[] {
       const fin = new Date(debut);
       fin.setDate(fin.getDate() + (t.dureeJours ?? 1) - 1);
       if (d0 < debut || d0 > fin) return [];
+            const ecart = Math.round((d0.getTime() - debut.getTime()) / 86400000);
+      if (t.frequence === '1 jour sur 2' && ecart % 2 !== 0) return [];
+      if (t.frequence === 'Chaque semaine' && ecart % 7 !== 0) return [];
 
       return t.rappels.map((r): Dose => {
         const [h, m] = r.heure.split(':').map(Number);
@@ -121,19 +131,34 @@ export function dosesDuJour(traitements: TraitementApi[], jour: Date): Dose[] {
     .sort((a, b) => a.date.getTime() - b.date.getTime());
 }
 
-// État affiché d'une prise (tient compte de l'heure et des reports)
-export function etatDose(dose: Dose, st: Entree | undefined, now: Date): { etat: EtatDose; reporteJusqua?: Date } {
-  if (st?.statut === 'PRIS' || st?.statut === 'OUBLIE') return { etat: st.statut };
+// État affiché d'une prise (tient compte de l'heure, des reports et de l'oubli automatique)
+export function etatDose(
+  dose: Dose,
+  st: Entree | undefined,
+  now: Date,
+): { etat: EtatDose; reporteJusqua?: Date; oubliA?: Date; confirmeLe?: Date } {
+  if (st?.statut === 'PRIS') return { etat: 'PRIS', confirmeLe: new Date(st.le) };
+  if (st?.statut === 'OUBLIE') return { etat: 'OUBLIE' };
+
+  // instant à partir duquel la prise attend une réponse : l'heure prévue, ou la fin du report si elle est plus tard
+  let reference = dose.date;
   if (st?.statut === 'REPORTE' && st.reporteJusqua) {
     const jusqua = new Date(st.reporteJusqua);
     if (jusqua > now) return { etat: 'REPORTE', reporteJusqua: jusqua };
-    return { etat: 'EN_ATTENTE' }; // le report est terminé : il faut confirmer
+    if (jusqua > reference) reference = jusqua;
   }
-  return { etat: dose.date <= now ? 'EN_ATTENTE' : 'A_VENIR' };
+
+  if (reference > now) return { etat: 'A_VENIR' };
+
+  // sans réponse après le délai de grâce : prise oubliée automatiquement (comme le calcule le serveur)
+  const oubliA = new Date(reference.getTime() + DELAI_GRACE_MIN * 60000);
+  if (now >= oubliA) return { etat: 'OUBLIE' };
+  return { etat: 'EN_ATTENTE', oubliA };
 }
 
 // L'utilisateur confirme / reporte / signale un oubli
-export async function definirStatut(dose: Dose, statut: StatutSaisi) {
+// reporteJusqua : jusqu'à quand reporter (sinon : maintenant + délai des réglages)
+export async function definirStatut(dose: Dose, statut: StatutSaisi, reporteJusqua?: Date) {
   const m = await lire();
   const maintenant = new Date();
   m.statuts[dose.key] = {
@@ -142,7 +167,7 @@ export async function definirStatut(dose: Dose, statut: StatutSaisi) {
     le: maintenant.toISOString(),
     reporteJusqua:
       statut === 'REPORTE'
-        ? new Date(maintenant.getTime() + m.reglages.delai * 60000).toISOString()
+        ? (reporteJusqua ?? new Date(maintenant.getTime() + m.reglages.delai * 60000)).toISOString()
         : undefined,
   };
   // on garde 14 jours d'historique local
@@ -344,7 +369,7 @@ export function planifierRdvRappels(rdvs: RdvRappel[]) {
 // Pour l'écran d'accueil : recharge les rdv et replanifie
 export async function replanifierRdv() {
   try {
-    await planifierRdvRappels(await listerRendezVous());
+    await planifierRdvRappels(await listerRendezVousAvecRepli());
   } catch {
     // serveur injoignable : on ne touche à rien
   }

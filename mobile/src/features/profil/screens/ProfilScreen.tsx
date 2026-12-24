@@ -176,6 +176,12 @@ export default function ProfilScreen() {
         {isAidant ? (
           <>
             <MenuItem
+              title="Changer de personne"
+              subtitle="Choisir qui vous accompagnez"
+              icon="people-outline"
+              onPress={() => router.push('/patient-suivi' as Href)}
+            />
+            <MenuItem
               title="Profil médical"
               subtitle="Choisir la personne suivie"
               icon="stats-chart-outline"
@@ -218,15 +224,13 @@ export default function ProfilScreen() {
 
       {!isAidant && (
         <MenuSection title="Espace aidant">
-          {profile?.caregiver ? (
-            <MenuItem
-              title={profile.caregiver.name}
-              subtitle="Reçoit vos alertes par e-mail"
-              icon="heart-outline"
-              tone="aidant"
-              onPress={() => router.push('/profil-aidant' as Href)}
-            />
-          ) : null}
+          <MenuItem
+            title="Mon aidante"
+            subtitle="Statut de l’invitation et seuil d’alerte"
+            icon="heart-outline"
+            tone="aidant"
+            onPress={() => router.push('/profil-aidant' as Href)}
+          />
           <MenuItem
             title="Inviter un aidant par e-mail"
             icon="mail-outline"

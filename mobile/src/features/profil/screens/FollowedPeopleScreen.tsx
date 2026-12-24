@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useState } from 'react';
+import { getPatientsSuivisAvecRepli } from '@/db/sync';
 import {
   ActivityIndicator,
   Pressable,
@@ -13,7 +14,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter, type Href } from 'expo-router';
 
 import { colors, fontSize, radius, spacing } from '@/theme';
-import { ApiError, getPatientsSuivis, type Patient } from '@/utils/api';
+import { ApiError, type Patient } from '@/utils/api';
 import { definirPatientActif, lirePatientsActifs, replanifier } from '@/utils/rappels';
 
 import { SubPageHeader } from '@/components/SubPageHeader';
@@ -33,7 +34,7 @@ export default function FollowedPeopleScreen() {
       let active = true;
       (async () => {
         try {
-          const list = await getPatientsSuivis();
+          const list = await getPatientsSuivisAvecRepli();
           const ids = await lirePatientsActifs();
           if (active) {
             setPeople(list);

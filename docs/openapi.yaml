@@ -231,6 +231,36 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/ServerError' }
 
+  /auth/change-password:
+    post:
+      tags: [Auth]
+      summary: Change le mot de passe du compte (connecté)
+      description: |
+        Disponible dans les espaces PATIENT et AIDANT : le mot de passe est celui du compte.
+        Le mot de passe actuel est exigé. Les tokens déjà émis restent valides jusqu'à leur expiration.
+        Limité à 5 requêtes par 15 minutes et par utilisateur.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [currentPassword, newPassword]
+              properties:
+                currentPassword: { type: string }
+                newPassword: { type: string, minLength: 8, maxLength: 72, description: 72 octets maximum }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '400':
+          description: |
+            CHAMPS_MANQUANTS, MDP_COURT, MDP_LONG, MDP_IDENTIQUE (identique à l'actuel)
+            ou MDP_ACTUEL_INCORRECT (400 et non 401 : le mobile ne doit pas déconnecter la personne)
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
   /patients/suivis:
     get:
       tags: [Patients suivis]
@@ -410,6 +440,95 @@ paths:
       responses:
         '200': { description: OK }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/ServerError' }
+  /medical/rapport:
+    get:
+      tags: [Médical]
+      summary: Rapport médical d'observance
+      description: |
+        Rapport calculé sur les `jours` derniers jours, prêt à être mis en page par le mobile
+        (aperçu puis PDF). Mêmes règles que `/prises/historique` : une dose = un jour de traitement
+        x un rappel ; sans réponse après 2 h, elle compte comme oubliée ;
+        observance = prises / (prises + oublis).
+        Espace PATIENT : sans `personId`, c'est son propre rapport. Espace AIDANT : `personId`
+        (une personne accompagnée) obligatoire.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: personId, in: query, schema: { type: string, format: uuid } }
+        - { name: jours, in: query, schema: { type: integer, minimum: 1, maximum: 90, default: 30 } }
+      responses:
+        '200':
+          description: Rapport
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  rapport:
+                    type: object
+                    properties:
+                      patient:
+                        type: object
+                        properties:
+                          id: { type: string, format: uuid }
+                          prenom: { type: string }
+                          nom: { type: string }
+                          dateNaissance: { type: string, format: date, nullable: true }
+                          maladiesChroniques: { type: string, nullable: true }
+                          allergies: { type: string, nullable: true }
+                      medecins:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id: { type: string, format: uuid }
+                            nom: { type: string }
+                            specialite: { type: string, nullable: true }
+                      periode:
+                        type: object
+                        properties:
+                          jours: { type: integer }
+                          debut: { type: string, format: date-time }
+                          fin: { type: string, format: date-time }
+                      genereLe: { type: string, format: date-time }
+                      stats: { $ref: '#/components/schemas/StatsObservance' }
+                      resume: { type: string, example: Bonne observance globale. }
+                      traitements:
+                        type: array
+                        description: Triés par nombre d'oublis décroissant
+                        items:
+                          allOf:
+                            - $ref: '#/components/schemas/StatsObservance'
+                            - type: object
+                              properties:
+                                id: { type: string, format: uuid }
+                                nom: { type: string, example: Metformine }
+                                dosage: { type: string, nullable: true, example: 500 mg }
+                      semaines:
+                        type: array
+                        description: 4 blocs de 7 jours au plus (du plus ancien au plus récent) ; vide si jours < 7
+                        items:
+                          type: object
+                          properties:
+                            debut: { type: string, format: date-time }
+                            fin: { type: string, format: date-time }
+                            pris: { type: integer }
+                            oublis: { type: integer }
+                            tauxObservance: { type: integer, nullable: true }
+                      pointsAttention:
+                        type: array
+                        description: Oublis par traitement et stocks faibles
+                        items: { type: string }
+        '400':
+          description: JOURS_INVALIDE ou PERSONNE_REQUISE (espace aidant sans `personId`)
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: PATIENT_NON_AUTORISE (personne non accompagnée / fiche d'un autre)
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '404':
+          description: PATIENT_INTROUVABLE
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
         '500': { $ref: '#/components/responses/ServerError' }
   /medical/medecins:
     post:
@@ -595,6 +714,38 @@ paths:
         '200': { description: OK }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '500': { $ref: '#/components/responses/ServerError' }
+  /profile/export:
+    get:
+      tags: [Profil]
+      summary: Exporte mes données (fichier JSON)
+      description: |
+        Téléchargement (`Content-Disposition: attachment`) de toutes les données de l'espace actif :
+        PATIENT = le compte et sa fiche (médecins, ordonnances, traitements et rappels, prises,
+        rendez-vous, notes, notifications, proches prévenus) ; AIDANT = le compte et les fiches des
+        personnes accompagnées (`personnes_accompagnees`, avec le `lien`).
+        Jamais exportés : mot de passe, code de réinitialisation, jetons d'invitation. Les ordonnances
+        indiquent `a_une_photo` (la photo se télécharge par `/ordonnances/{id}/photo`).
+        Limité à 5 exports par heure et par utilisateur.
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Fichier `meditrack-export-AAAA-MM-JJ.json`
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  version: { type: integer, example: 1 }
+                  exporte_le: { type: string, format: date-time }
+                  espace: { $ref: '#/components/schemas/Role' }
+                  compte: { type: object }
+                  espaces: { type: array, items: { type: object } }
+                  parametres_notifications: { type: object, nullable: true }
+                  patient: { type: object, nullable: true, description: Espace PATIENT }
+                  personnes_accompagnees: { type: array, items: { type: object }, description: Espace AIDANT }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/ServerError' }
   /rendez-vous:
     get:
       tags: [Rendez-vous]
@@ -753,6 +904,15 @@ components:
         nom_util: { type: string }
         prenom: { type: string }
         email: { type: string, format: email }
+    StatsObservance:
+      type: object
+      properties:
+        prevues: { type: integer }
+        pris: { type: integer }
+        oublis: { type: integer }
+        reportes: { type: integer }
+        enAttente: { type: integer }
+        tauxObservance: { type: integer, nullable: true, description: '% = prises / (prises + oublis) ; null si rien à comparer' }
     PatientSuiviInput:
       type: object
       required: [nom, prenom, lien]

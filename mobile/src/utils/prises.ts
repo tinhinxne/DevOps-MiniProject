@@ -72,3 +72,22 @@ export async function historiquePrises(patientId: string, jours = 7): Promise<Hi
   const query = `patientId=${encodeURIComponent(patientId)}&jours=${jours}`;
   return apiFetch(`/prises/historique?${query}`, { headers: await authHeaders() });
 }
+
+ export type PriseBilan = { datePrevue: string; statut: StatutPrise; nom: string };
+
+
+
+// Prises enregistrées (date + statut) sur une période passée, 366 jours max.
+// Sert à l'historique filtrable (semaine / mois / année) de la page Suivi.
+export async function bilanPrises(
+  patientId: string,
+  debut: Date,
+  fin: Date,
+): Promise<PriseBilan[]> {
+  const query =
+    `patientId=${encodeURIComponent(patientId)}` +
+    `&from=${encodeURIComponent(debut.toISOString())}` +
+    `&to=${encodeURIComponent(fin.toISOString())}`;
+  const data = await apiFetch(`/prises/bilan?${query}`, { headers: await authHeaders() });
+  return data.prises;
+}

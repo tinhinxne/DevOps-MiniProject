@@ -1,5 +1,6 @@
 // import * as SecureStore from 'expo-secure-store';
 import * as SecureStore from '@/utils/secureStore';
+import { syncAll, viderBaseLocale } from '@/db/sync';
 
 const API_URL = process.env.EXPO_PUBLIC_API_URL;
 
@@ -84,6 +85,7 @@ export async function getSession(): Promise<Session | null> {
 // Déconnexion : efface le token, la session et le patient choisi.
 // (Le compte mémorisé « se souvenir de moi » reste : il ne contient que l'identifiant.)
 export async function logout() {
+  await viderBaseLocale();
   await SecureStore.deleteItemAsync('token');
   await SecureStore.deleteItemAsync(SESSION_KEY);
   await clearSelectedPatient();
@@ -110,6 +112,7 @@ export async function login(identifiant: string, password: string, mode: Mode) {
   await SecureStore.setItemAsync('token', data.token);
   await setMode(mode);
   await initSelectedPatient(data);
+  void syncAll();
   return data;
 }
 
@@ -136,6 +139,7 @@ export async function register(
   await SecureStore.setItemAsync('token', data.token);
   await setMode(mode);
   await initSelectedPatient(data);
+  void syncAll();
   return data;
 }
 
@@ -152,6 +156,7 @@ export async function addSpace(mode: Mode, patients?: NewPatient[]) {
   await SecureStore.setItemAsync('token', data.token);
   await setMode(mode);
   await initSelectedPatient(data);
+  void syncAll();
   return data;
 }
 
@@ -171,6 +176,7 @@ export async function switchSpace(mode: Mode) {
 // --- Patients suivis (espace proche) ---
 export async function getPatientsSuivis(): Promise<Patient[]> {
   const data = await apiFetch('/patients/suivis', { headers: await authHeaders() });
+  void syncAll();
   return data.patients;
 }
 
@@ -225,6 +231,7 @@ export async function creerOrdonnance(body: {
   titre?: string;
   note?: string;
   medecinId: string;
+  id?: string;
 }): Promise<OrdonnanceApi> {
   const data = await apiFetch('/ordonnances', {
     method: 'POST',
@@ -444,6 +451,16 @@ export async function listerMedecins(): Promise<Medecin[]> {
   return (await getMedical(await personIdCourant())).medecins;
 }
 
+
+
+// Heures de repas du patient courant (« Mes habitudes »)
+export async function listerHabitudes(): Promise<HabitudesRepas> {
+  return (await getMedical(await personIdCourant())).habitudes;
+}
+
+
+
+
 export async function creerMedecin(nom: string, specialite: string): Promise<Medecin> {
   return addMedecin(nom, specialite, await personIdCourant());
 }
@@ -497,6 +514,7 @@ export async function prochainRendezVous(patientId?: string): Promise<RendezVous
 }
 
 export async function creerRendezVous(body: {
+  id?: string; // généré par l'appli pour la création hors ligne
   dateRdv: string;
   medecin: string;
   specialite?: string;
@@ -536,6 +554,7 @@ export async function listerNotes(patientId?: string): Promise<NoteApi[]> {
 }
 
 export async function creerNote(body: {
+  id?: string; 
   type: 'QUESTION' | 'MEMO';
   contenu: string;
   rendezVousId?: string;
@@ -580,4 +599,16 @@ export async function resetPassword(identifiant: string, code: string, password:
     body: JSON.stringify({ identifiant, code, password }),
   });
 }
-
+export async function getPartage(): Promise<boolean> {
+  return (await apiFetch('/aidants/partage', { headers: await authHeaders() })).partage;
+}
+export async function setPartage(partage: boolean): Promise<void> {
+  await apiFetch('/aidants/partage', {
+    method: 'PUT', headers: await authHeaders(), body: JSON.stringify({ partage }),
+  });
+}
+export async function posterMessageAidant(id: string, contenu: string): Promise<void> {
+  await apiFetch('/aidants/messages', {
+    method: 'POST', headers: await authHeaders(), body: JSON.stringify({ id, contenu }),
+  });
+}
