@@ -34,6 +34,7 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-info}
       METRICS_TOKEN: ${METRICS_TOKEN:-}
       CORS_ORIGINS: ${CORS_ORIGINS:-}
+      ALERTE_DELAI_MIN: ${ALERTE_DELAI_MIN:-120}
       PORT: 3000
     ports:
       - "3000:3000"

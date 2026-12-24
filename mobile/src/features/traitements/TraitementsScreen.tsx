@@ -14,7 +14,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { Href, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import * as SecureStore from 'expo-secure-store';
+import * as SecureStore from '@/utils/secureStore';
 import { planifierRappels , REGLAGES_DEFAUT, lireReglages, replanifier, sauverReglages } from '../../utils/rappels';
 
 import type { Reglages } from '@/utils/rappels';
