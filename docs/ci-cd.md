@@ -15,7 +15,7 @@ Déclenchée sur chaque Pull Request et chaque push vers `develop` et `main`.
 **CI backend** (`.github/workflows/ci.yml`)
 1. `npm ci` : installation reproductible
 2. `npm run lint` : ESLint
-3. `npm test` : Jest + Supertest (13 suites, 207 tests : authentification, isolation des rôles, rendez-vous, prises, rapport, export, validation, santé de l'API)
+3. `npm test` : Jest + Supertest (22 suites, 506 tests, détails dans `docs/tests.md`)
 4. `npm audit --audit-level=high` : dépendances vulnérables
 5. `docker build` : l'image se construit (job `docker`, uniquement si les tests passent)
 
@@ -48,9 +48,5 @@ Dans `mobile.yml`, le job `eas-build` produit un APK de test (profil `preview` d
 
 ## Limites connues (à compléter)
 - Hébergeur de staging/production : à choisir, le déploiement est prêt à recevoir un deploy hook.
-- Couverture de tests : seuils minimaux définis dans `backend/jest.config.js` (50 % instructions et lignes, 34 % branches, 41 % fonctions). `npm test` échoue en dessous de ces seuils, donc la CI aussi. Les routes `traitements`, `ordonnances`, `medical`, `notes` et `aidants` restent peu testées.
-
-
-- Couverture de tests : les seuils sont définis dans `backend/jest.config.js` (instructions 50 %, branches 34 %, fonctions 41 %, lignes 50 %) et la CI échoue s'ils ne sont pas atteints. La couverture reste faible sur plusieurs routes (`traitements`, `ordonnances`, `medical`, `notes`, `aidants`).
-
+- Couverture de tests : seuils dans `backend/jest.config.js` (instructions 92 %, branches 86 %, fonctions 83 %, lignes 92 %). La base est simulée dans les tests.
 - Sauvegardes PostgreSQL et outil de migrations : traités hors de ce lot.

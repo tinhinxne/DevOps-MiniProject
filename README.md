@@ -7,7 +7,7 @@ Un patient planifie ses traitements, reçoit des rappels et enregistre ses prise
 
 ## Fonctionnalités
 
-- **Deux espaces par compte** : PATIENT et AIDANT, avec bascule de l'un à l'autre. Un aidant n'accède qu'aux patients qui l'ont invité.
+- **Deux espaces par compte** : PATIENT et AIDANT, avec bascule de l'un à l'autre. Un aidant n'accède qu'aux patients qu'il a lui-même enregistrés.
 - **Ordonnances et traitements** : ajout par recherche dans un référentiel de médicaments embarqué ou par saisie manuelle, durée, stock, instructions, photo de l'ordonnance.
 - **Rappels et suivi des prises** : heures de prise issues des habitudes de repas du patient, notifications locales, historique des prises et des oublis.
 - **Interactions médicamenteuses** : alerte (jaune, orange ou rouge) lors de l'ajout d'un médicament qui interagit avec un traitement en cours.

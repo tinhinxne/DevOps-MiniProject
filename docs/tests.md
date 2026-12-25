@@ -12,7 +12,7 @@ La base de données est simulée (`jest.mock('../src/db')`) : aucun PostgreSQL n
 
 ## Résultat actuel
 
-**468 tests, 19 suites, tous verts.**
+**506 tests, 22 suites, tous verts.**
 
 | Fichier | Tests | Contenu |
 |---|---|---|
@@ -33,7 +33,8 @@ La base de données est simulée (`jest.mock('../src/db')`) : aucun PostgreSQL n
 | `profile.test.js` | 44 | lecture et mise à jour du profil : validation (prénom, nom, email, pseudo, téléphone, date), numéro enregistré au format `+213`, doublon `409`, `ROLLBACK` |
 | `traitements.test.js` | 67 | traitements : création, liste, rappels, modification partielle, suppression, filtre PATIENT / AIDANT |
 | `app.test.js`, `health.test.js` | 20 | application et sonde `/health` |
-| `sanity.test.js` | 1 | vérifie que la CI exécute bien les tests |
+| `alertes.test.js` | 7 | alertes d'oublis répétés : seuil, pas de doublon, fréquence, échec d'envoi |
+| `aidantsPartage.test.js` | 10 | interrupteur de partage et messages aux aidants |
 
 Les tests des routes vérifient les codes d'erreur, les paramètres envoyés à SQL, la présence de `BEGIN` / `COMMIT` / `ROLLBACK` et, pour les routes qui ouvrent une connexion dédiée, sa libération (`release`). Les envois d'e-mails (`nodemailer`) sont simulés. Les photos d'ordonnances sont écrites dans un dossier temporaire (`UPLOAD_DIR`) supprimé à la fin.
 
@@ -50,12 +51,12 @@ Les tests des routes vérifient les codes d'erreur, les paramètres envoyés à 
 
 Les seuils sont définis dans `backend/jest.config.js` (`coverageThreshold`). La CI échoue si la couverture passe en dessous, sans modifier `ci.yml` : elle lance `npm test`.
 
-| Mesure | Seuil | Valeur au 20/12/2026 | Avant |
+| Mesure | Seuil | Valeur au 25/12/2026 | Avant |
 |---|---|---|---|
-| Instructions | 92 % | 95,3 % | 61,5 % |
-| Branches | 86 % | 89,3 % | 49,1 % |
-| Fonctions | 83 % | 87,2 % | 57,9 % |
-| Lignes | 92 % | 95,7 % | 62,5 % |
+| Instructions | 92 % | 94,7 % | 61,5 % |
+| Branches | 86 % | 88,6 % | 49,1 % |
+| Fonctions | 83 % | 89,4 % | 57,9 % |
+| Lignes | 92 % | 95,0 % | 62,5 % |
 
 Les seuils restent environ 3 points sous les valeurs mesurées : une baisse de couverture fait échouer la CI, une variation mineure non.
 
@@ -77,3 +78,17 @@ Les six routes qui étaient peu testées (instructions couvertes, avant → apr�
 - `src/db.js` (0 %) et le limiteur de débit (désactivé sous Jest) ne sont pas exercés.
 - `auth.js` (89 %) garde des cas non testés : la validation `PATIENTS_INVALIDES` (inscription et `add-role`), un `401` dans `add-role` et les réponses `500`.
 - Les tests de charge et de bout en bout (mobile vers API réelle) ne sont pas couverts.
+
+## Scénarios manuels : alertes à l'aidant
+
+Préparation : `ALERTE_DELAI_MIN=1` dans `.env`, `docker compose up -d`, invitation acceptée par e-mail, interrupteur « Partage avec l'aidant » activé.
+
+| Scénario | Résultat attendu |
+|---|---|
+| Seuil 1, ne pas confirmer une prise | E-mail en quelques minutes |
+| Oublier encore une prise | Pas de 2e e-mail |
+| Confirmer une prise, puis en oublier une autre | Nouvel e-mail |
+| Seuil 2, confirmer une prise, puis en oublier une seule | Pas d'e-mail |
+| Couper l'alerte, oublier des prises | Pas d'e-mail |
+
+Remettre ensuite `ALERTE_DELAI_MIN=120`.

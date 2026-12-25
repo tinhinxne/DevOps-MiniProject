@@ -714,6 +714,14 @@ paths:
         '200': { description: OK }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '500': { $ref: '#/components/responses/ServerError' }
+    delete:
+      tags: [Profil]
+      summary: "Supprime définitivement mon compte"
+      security: [{ bearerAuth: [] }]
+      responses:
+        '204': { description: "Supprimé" }
+        '401': { description: "Token invalide" }
+
   /profile/export:
     get:
       tags: [Profil]
@@ -833,6 +841,79 @@ paths:
         '200': { description: OK }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '500': { $ref: '#/components/responses/ServerError' }
+
+  /aidants:
+    get:
+      tags: [Aidants]
+      summary: "Mes aidants et mon seuil"
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: "OK" }
+        '401': { description: "Token invalide" }
+
+  /aidants/partage:
+    get:
+      tags: [Aidants]
+      summary: "État du partage avec les aidants"
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: "OK" }
+        '401': { description: "Token invalide" }
+    put:
+      tags: [Aidants]
+      summary: "Active ou coupe le partage (corps : partage booléen)"
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: "OK" }
+        '400': { description: "VALEUR_INVALIDE" }
+        '401': { description: "Token invalide" }
+
+  /aidants/messages:
+    post:
+      tags: [Aidants]
+      summary: "Envoie un message aux aidants (corps : id UUID, contenu)"
+      security: [{ bearerAuth: [] }]
+      responses:
+        '201': { description: "Envoyé" }
+        '200': { description: "Déjà envoyé" }
+        '400': { description: "MESSAGE_INVALIDE" }
+        '401': { description: "Token invalide" }
+        '404': { description: "PATIENT_INTROUVABLE" }
+        '409': { description: "PARTAGE_DESACTIVE ou AUCUN_AIDANT" }
+        '502': { description: "ENVOI_ECHOUE" }
+
+  /aidants/seuil:
+    put:
+      tags: [Aidants]
+      summary: "Seuil d'oublis avant alerte (corps : seuil de 1 à 10)"
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: "OK" }
+        '400': { description: "SEUIL_INVALIDE" }
+        '401': { description: "Token invalide" }
+
+  /aidants/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    delete:
+      tags: [Aidants]
+      summary: "Retire un aidant"
+      security: [{ bearerAuth: [] }]
+      responses:
+        '204': { description: "Retiré" }
+        '401': { description: "Token invalide" }
+        '404': { description: "AIDANT_INTROUVABLE" }
+
+  /prises/bilan:
+    get:
+      tags: [Prises]
+      summary: "Prises enregistrées sur une période (paramètres patientId, from, to ; 366 jours max)"
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: "OK" }
+        '400': { description: "Période invalide" }
+        '401': { description: "Token invalide" }
+        '403': { description: "PATIENT_NON_AUTORISE" }
 
   /health:
     get:
