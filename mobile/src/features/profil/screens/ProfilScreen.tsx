@@ -169,17 +169,14 @@ export default function ProfilScreen() {
           onPress={() =>
             router.push({ pathname: '/profil-notifications', params: { mode } } as unknown as Href)
           }
-          isLast={isAidant}
         />
-        {!isAidant && (
-          <MenuItem
-            title="Confidentialité et sécurité"
-            subtitle="Données et mot de passe"
-            icon="shield-checkmark-outline"
-            onPress={() => router.push('/profil-confidentialite' as Href)}
-            isLast
-          />
-        )}
+        <MenuItem
+          title="Confidentialité et sécurité"
+          subtitle="Données et mot de passe"
+          icon="shield-checkmark-outline"
+          onPress={() => router.push('/profil-confidentialite' as Href)}
+          isLast
+        />
       </MenuSection>
 
       {isAidant ? <FollowedOverview /> : null}

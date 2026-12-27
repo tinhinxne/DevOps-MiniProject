@@ -8,7 +8,7 @@ import { colors, spacing } from '@/theme';
 import { formatDate } from '@/utils/datetime';
 import { ApiError, getSelectedPatient } from '@/utils/api';
 import { rapportAvecRepli } from '@/db/rapportCache';
-import { messageErreurExport, partagerUri } from '@/utils/partage';
+import { messageErreurExport, partagerPdf } from '@/utils/partage';
 import { chargerRapport, type RapportMedical } from '@/utils/rapport';
 import {
   detailTraitement,
@@ -75,9 +75,7 @@ export default function ReportPreviewScreen() {
     if (!rapport || exporting) return;
     setExporting(true);
     try {
-      const Print = await import('expo-print');
-      const { uri } = await Print.printToFileAsync({ html: rapportHtml(rapport) });
-      await partagerUri(uri, 'application/pdf', 'com.adobe.pdf');
+      await partagerPdf(rapportHtml(rapport), 'rapport-medical.pdf');
     } catch (e) {
       Alert.alert('Export impossible', messageErreurExport(e));
     } finally {
