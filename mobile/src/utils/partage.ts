@@ -12,6 +12,17 @@ export async function partagerUri(uri: string, mimeType: string, uti: string): P
   await Sharing.shareAsync(uri, { mimeType, UTI: uti });
 }
 
+// Crée le PDF puis l'écrit dans le cache de l'application avant de le partager :
+// le fichier produit directement par expo-print peut être refusé par le partage (surtout dans Expo Go).
+export async function partagerPdf(html: string, nom: string): Promise<void> {
+  const Print = await import('expo-print');
+  const { base64 } = await Print.printToFileAsync({ html, base64: true });
+  if (!base64) throw new Error('Le PDF n’a pas pu être créé.');
+  const uri = `${FileSystem.cacheDirectory}${nom}`;
+  await FileSystem.writeAsStringAsync(uri, base64, { encoding: FileSystem.EncodingType.Base64 });
+  await partagerUri(uri, 'application/pdf', 'com.adobe.pdf');
+}
+
 // Écrit du texte dans un fichier temporaire (cache) puis le partage.
 export async function partagerTexte(
   nom: string,
