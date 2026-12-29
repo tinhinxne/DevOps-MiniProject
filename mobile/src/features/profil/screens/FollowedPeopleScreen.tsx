@@ -147,7 +147,10 @@ export default function FollowedPeopleScreen() {
         <Text style={styles.addBtnText}>Ajouter une personne à suivre</Text>
       </Pressable>
 
-      <Pressable style={styles.settings}>
+      <Pressable
+        style={styles.settings}
+        onPress={() => router.push('/profil-confidentialite' as Href)}
+        accessibilityRole="button">
         <View style={styles.settingsIcon}>
           <Ionicons name="person-outline" size={18} color={colors.brand} />
         </View>

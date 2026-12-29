@@ -46,3 +46,22 @@ test('deux vérifications simultanées ne doublent pas', async () => {
   const resultats = await Promise.all([verifierAlertes(), verifierAlertes()]);
   expect(resultats).toEqual([1, 0]);
 });
+
+test('les doses déjà signalées ne sont pas recomptées après une alerte', async () => {
+  const derniere = new Date('2026-12-20T10:00:00Z');
+  pool.query
+    .mockResolvedValueOnce({ rows: [{ ...proche, derniere_alerte_le: derniere }] })
+    .mockResolvedValueOnce({ rows: [] });
+  await expect(verifierAlertes()).resolves.toBe(0);
+  const [sql, params] = pool.query.mock.calls[1];
+  expect(sql).toContain('d.date_prevue > $6');
+  expect(params[5]).toBe(derniere);
+});
+
+test('la fréquence du traitement est respectée', async () => {
+  preparer([]);
+  await verifierAlertes();
+  const sql = pool.query.mock.calls[1][0];
+  expect(sql).toContain("WHEN '1 jour sur 2' THEN 2");
+  expect(sql).toContain("WHEN 'Chaque semaine' THEN 7");
+});

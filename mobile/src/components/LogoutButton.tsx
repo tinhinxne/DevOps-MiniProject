@@ -21,7 +21,7 @@ export function LogoutButton({ onPress }: Props) {
 
     Alert.alert(
       'Actions non envoyées',
-      `${n} action${n > 1 ? 's' : ''} pas encore envoyée${n > 1 ? 's' : ''} au serveur. ` +
+      `${n} action${n > 1 ? 's' : ''} pas encore enregistrée${n > 1 ? 's' : ''} en ligne. ` +
         `Si vous vous déconnectez, ${n > 1 ? 'elles seront perdues' : 'elle sera perdue'}.`,
       [
         { text: 'Annuler', style: 'cancel' },

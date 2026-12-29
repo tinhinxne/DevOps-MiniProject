@@ -17,13 +17,14 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, spacing } from '@/theme';
+import { alerterErreur } from '@/utils/erreurs';
 
-import { ApiError, getPartage, setPartage ,logout } from '@/utils/api';
+import { ApiError, getPartage, getSession, setPartage, logout } from '@/utils/api';
 
 
 import { changerMotDePasse, preparerExportPdf, supprimerCompte, telechargerMesDonnees } from '@/utils/compte';
 
-import { messageErreurExport, partagerTexte, partagerUri } from '@/utils/partage';
+import { messageErreurExport, partagerPdf, partagerTexte } from '@/utils/partage';
 import { SubPageHeader } from '../../../components/SubPageHeader';
 import { getAidants } from '@/utils/compte';
 import { useRouter, type Href } from 'expo-router';
@@ -46,6 +47,10 @@ export default function PrivacyScreen() {
     const [sharing, setSharing] = useState<boolean | null>(null); // null = pas encore chargé
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [isAidant, setIsAidant] = useState(true); // le partage reste caché tant que l'espace n'est pas connu
+  useEffect(() => {
+    getSession().then((s) => setIsAidant(s?.role === 'AIDANT')).catch(() => {});
+  }, []);
     useEffect(() => {
     getPartage().then(setSharing).catch(() => setSharing(null));
   }, []);
@@ -57,7 +62,7 @@ export default function PrivacyScreen() {
       await setPartage(valeur);
     } catch (e) {
       setSharing(avant);
-      Alert.alert('Partage non modifié', e instanceof ApiError ? e.message : 'Réessayez plus tard.');
+      alerterErreur(e, 'Partage non modifié');
     }
   };
 
@@ -89,12 +94,11 @@ export default function PrivacyScreen() {
     if (exporting) return;
     setExporting(true);
     try {
-      const { html } = await preparerExportPdf();
-      const Print = await import('expo-print');
-      const { uri } = await Print.printToFileAsync({ html });
-      await partagerUri(uri, 'application/pdf', 'com.adobe.pdf');
+      const { nom, html } = await preparerExportPdf();
+      await partagerPdf(html, nom);
     } catch (e) {
-      Alert.alert('Export impossible', e instanceof ApiError ? e.message : messageErreurExport(e));
+      if (e instanceof ApiError) alerterErreur(e, 'Export impossible');
+      else Alert.alert('Export impossible', messageErreurExport(e));
     } finally {
       setExporting(false);
     }
@@ -108,7 +112,8 @@ export default function PrivacyScreen() {
       const { nom, contenu } = await telechargerMesDonnees();
       await partagerTexte(nom, contenu, 'application/json', 'public.json');
     } catch (e) {
-      Alert.alert('Export impossible', e instanceof ApiError ? e.message : messageErreurExport(e));
+      if (e instanceof ApiError) alerterErreur(e, 'Export impossible');
+      else Alert.alert('Export impossible', messageErreurExport(e));
     } finally {
       setExporting(false);
     }
@@ -131,9 +136,7 @@ export default function PrivacyScreen() {
   try {
     await supprimerCompte();
   } catch (e) {
-    const msg = e instanceof ApiError ? e.message : 'Suppression impossible. Réessayez.';
-    if (Platform.OS === 'web') window.alert(msg);
-    else Alert.alert('Erreur', msg);
+    alerterErreur(e, 'Suppression impossible');
     return;
   }
   // Compte supprimé : on nettoie le téléphone
@@ -235,6 +238,7 @@ useEffect(() => {
         {/* Données */}
         <Text style={styles.sectionTitle}>MES DONNÉES</Text>
         <View style={styles.card}>
+          {!isAidant && (
           <View style={[styles.row, styles.rowBorder]}>
             <View style={styles.iconBox}>
               <Ionicons name="heart-outline" size={18} color={colors.logoBlue} />
@@ -256,6 +260,7 @@ useEffect(() => {
               thumbColor="#FFFFFF"
             />
           </View>
+          )}
 
           <Pressable
             style={[styles.row, exporting && { opacity: 0.6 }]}

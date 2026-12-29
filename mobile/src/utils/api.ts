@@ -38,10 +38,10 @@ export async function apiFetch(path: string, options: RequestInit = {}) {
       ...options,
     });
   } catch {
-    throw new ApiError('Impossible de contacter le serveur.', 0, 'RESEAU');
+    throw new ApiError('Pas de connexion Internet. Vérifiez votre Wi-Fi ou vos données mobiles, puis réessayez.', 0, 'RESEAU');
   }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError(data.error || `Erreur ${res.status}`, res.status, data.code);
+  if (!res.ok) throw new ApiError(res.status >= 500 || !data.error ? 'Une erreur est survenue. Réessayez dans un moment.' : data.error, res.status, data.code);
   return data;
 }
 
@@ -610,5 +610,18 @@ export async function setPartage(partage: boolean): Promise<void> {
 export async function posterMessageAidant(id: string, contenu: string): Promise<void> {
   await apiFetch('/aidants/messages', {
     method: 'POST', headers: await authHeaders(), body: JSON.stringify({ id, contenu }),
+  });
+}
+
+export async function getProfilePhoto(): Promise<string | null> {
+  const data = await apiFetch('/profile/photo', { headers: await authHeaders() });
+  return data.photo;
+}
+
+export async function updateProfilePhoto(photo: string | null): Promise<void> {
+  await apiFetch('/profile/photo', {
+    method: 'PUT',
+    headers: await authHeaders(),
+    body: JSON.stringify({ photo }),
   });
 }

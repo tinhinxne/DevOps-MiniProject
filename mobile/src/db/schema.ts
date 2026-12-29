@@ -235,11 +235,18 @@ CREATE INDEX idx_notification_patient   ON notification(patient_id, date_envoi);
 CREATE INDEX idx_opsync_etat            ON operation_sync(etat, horodatage);
 CREATE INDEX idx_ordonnance_medecin     ON ordonnance(medecin_id);
 CREATE UNIQUE INDEX idx_proche_token    ON proche_notifie(token);
+
+-- Messages à l'aidant écrits sur ce téléphone, envoyés par la file de synchronisation
+CREATE TABLE IF NOT EXISTS message_aidant (
+  id             TEXT PRIMARY KEY,
+  utilisateur_id TEXT NOT NULL,
+  contenu        TEXT NOT NULL
+);
 `;
 
 // Version du schéma (PRAGMA user_version). À incrémenter à chaque changement,
 // et à refléter dans MIGRATIONS pour les téléphones déjà installés.
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 // Migrations pour passer de (version - 1) à version, sur une base existante.
 // (Une installation neuve reçoit directement SCHEMA complet.)
@@ -264,5 +271,13 @@ export const MIGRATIONS: Record<number, string> = {
     ALTER TABLE rendez_vous ADD COLUMN rappel_heure TEXT;
     ALTER TABLE rendez_vous ADD COLUMN rappel_le TEXT;
     ALTER TABLE note ADD COLUMN fait INTEGER NOT NULL DEFAULT 0 CHECK (fait IN (0,1));
+  `,
+  // v3 -> v4 : messages à l'aidant en attente d'envoi
+  4: `
+    CREATE TABLE IF NOT EXISTS message_aidant (
+      id             TEXT PRIMARY KEY,
+      utilisateur_id TEXT NOT NULL,
+      contenu        TEXT NOT NULL
+    );
   `,
 };

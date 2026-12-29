@@ -24,7 +24,7 @@ export default function MessageAidant() {
         etat === 'envoye'
           ? 'Votre aidant va le recevoir par e-mail.'
           : etat === 'attente'
-            ? 'Il partira automatiquement au retour du réseau.'
+            ? 'Vous n’avez pas de connexion. Il partira automatiquement dès son retour.'
             : 'Vérifiez que le partage est activé et qu’un aidant a accepté l’invitation.',
       );
     } catch {

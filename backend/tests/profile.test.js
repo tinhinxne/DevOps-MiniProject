@@ -260,3 +260,33 @@ describe('PUT /profile : mise à jour', () => {
     expect(client.release).toHaveBeenCalledTimes(1);
   });
 });
+describe('Photo de profil', () => {
+  const photo = 'data:image/jpeg;base64,abcd';
+  const envoyer = (body) => request(app).put('/profile/photo').set(authHeader()).send(body);
+
+  it('GET renvoie la photo, ou null', async () => {
+    pool.query.mockResolvedValueOnce({ rows: [{ photo_profil: photo }] });
+    expect((await request(app).get('/profile/photo').set(authHeader())).body.photo).toBe(photo);
+    pool.query.mockResolvedValueOnce({ rows: [] });
+    expect((await request(app).get('/profile/photo').set(authHeader())).body.photo).toBeNull();
+  });
+
+  it('PUT enregistre puis supprime la photo', async () => {
+    pool.query.mockResolvedValue({ rows: [] });
+    expect((await envoyer({ photo })).status).toBe(200);
+    expect(pool.query.mock.calls[0][1]).toEqual([1, photo]);
+    expect((await envoyer({ photo: null })).status).toBe(200);
+  });
+
+  it('400 si la photo est invalide', async () => {
+    const res = await envoyer({ photo: 'bonjour' });
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('PHOTO_INVALIDE');
+  });
+
+  it('500 si la base échoue', async () => {
+    pool.query.mockRejectedValue(new Error('panne'));
+    expect((await request(app).get('/profile/photo').set(authHeader())).status).toBe(500);
+    expect((await envoyer({ photo })).status).toBe(500);
+  });
+});

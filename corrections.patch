@@ -1,0 +1,300 @@
+diff -ruN --strip-trailing-cr -x node_modules -x coverage -x uploads -x .expo /tmp/orig/DevOps-MiniProject-develop/.env.example ./.env.example
+--- /tmp/orig/DevOps-MiniProject-develop/.env.example	2026-12-24 20:16:23.000000000 +0000
++++ ./.env.example	2026-12-25 19:01:59.491532335 +0000
+@@ -6,4 +6,6 @@
+ PUBLIC_URL=http://localhost:3000
+ LOG_LEVEL=info
+ METRICS_TOKEN=
+-CORS_ORIGINS=
+\ No newline at end of file
++CORS_ORIGINS=
++# Minutes avant qu'une prise non confirmée compte comme oubliée (1 pour tester, 120 en production)
++ALERTE_DELAI_MIN=120
+diff -ruN --strip-trailing-cr -x node_modules -x coverage -x uploads -x .expo /tmp/orig/DevOps-MiniProject-develop/README.md ./README.md
+--- /tmp/orig/DevOps-MiniProject-develop/README.md	2026-12-24 20:16:23.000000000 +0000
++++ ./README.md	2026-12-25 19:04:19.984149680 +0000
+@@ -7,7 +7,7 @@
+ 
+ ## Fonctionnalités
+ 
+-- **Deux espaces par compte** : PATIENT et AIDANT, avec bascule de l'un à l'autre. Un aidant n'accède qu'aux patients qui l'ont invité.
++- **Deux espaces par compte** : PATIENT et AIDANT, avec bascule de l'un à l'autre. Un aidant n'accède qu'aux patients qu'il a lui-même enregistrés.
+ - **Ordonnances et traitements** : ajout par recherche dans un référentiel de médicaments embarqué ou par saisie manuelle, durée, stock, instructions, photo de l'ordonnance.
+ - **Rappels et suivi des prises** : heures de prise issues des habitudes de repas du patient, notifications locales, historique des prises et des oublis.
+ - **Interactions médicamenteuses** : alerte (jaune, orange ou rouge) lors de l'ajout d'un médicament qui interagit avec un traitement en cours.
+diff -ruN --strip-trailing-cr -x node_modules -x coverage -x uploads -x .expo /tmp/orig/DevOps-MiniProject-develop/backend/migrations/1797977263000_message-aidant.sql ./backend/migrations/1797977263000_message-aidant.sql
+--- /tmp/orig/DevOps-MiniProject-develop/backend/migrations/1797977263000_message-aidant.sql	1970-01-01 00:00:00.000000000 +0000
++++ ./backend/migrations/1797977263000_message-aidant.sql	2026-12-25 19:01:59.494449834 +0000
+@@ -0,0 +1,7 @@
++-- Up Migration
++CREATE TABLE IF NOT EXISTS message_aidant (
++  id         UUID PRIMARY KEY,
++  patient_id UUID NOT NULL REFERENCES patient(id) ON DELETE CASCADE,
++  contenu    TEXT NOT NULL,
++  envoye_le  TIMESTAMPTZ NOT NULL DEFAULT now()
++);
+diff -ruN --strip-trailing-cr -x node_modules -x coverage -x uploads -x .expo /tmp/orig/DevOps-MiniProject-develop/backend/src/lib/alertes.js ./backend/src/lib/alertes.js
+--- /tmp/orig/DevOps-MiniProject-develop/backend/src/lib/alertes.js	2026-12-24 20:16:23.000000000 +0000
++++ ./backend/src/lib/alertes.js	2026-12-25 19:01:59.489807074 +0000
+@@ -7,7 +7,7 @@
+ // Proches ayant accepté, pour les patients qui ont laissé le partage activé.
+ // Après une alerte, pas de nouvel e-mail tant que le patient n'a pas confirmé une prise.
+ const PROCHES = `
+-  SELECT pn.id, pn.prenom, pn.contact, pn.patient_id, pn.repondu_le,
++  SELECT pn.id, pn.prenom, pn.contact, pn.patient_id, pn.repondu_le, pn.derniere_alerte_le,
+          pa.prenom AS prenom_patient, n.seuil_oublis AS seuil
+     FROM proche_notifie pn
+     JOIN patient pa ON pa.id = pn.patient_id
+@@ -30,12 +30,19 @@
+              (t.date_debut + (COALESCE(t.duree_jours, 1) - 1))::timestamp,
+              interval '1 day') AS j
+      WHERE t.patient_id = $1
++       AND (j::date - t.date_debut) % (CASE t.frequence
++             WHEN '1 jour sur 2' THEN 2
++             WHEN 'Chaque semaine' THEN 7
++             ELSE 1
++           END) = 0
+   )
+   SELECT COALESCE(p.statut = 'PRIS', FALSE) AS pris
+     FROM doses d
+     LEFT JOIN prise p ON p.traitement_id = d.traitement_id AND p.date_prevue = d.date_prevue
+    WHERE d.date_prevue >= COALESCE($3::timestamptz, '-infinity')
+      AND d.date_prevue <= now()
++     -- après une alerte, on ne recompte pas les doses déjà signalées
++     AND ($6::timestamptz IS NULL OR d.date_prevue > $6::timestamptz - make_interval(mins => $4))
+      AND (p.statut IN ('PRIS', 'OUBLIE')
+           OR GREATEST(d.date_prevue, p.reporte_jusqua) <= now() - make_interval(mins => $4))
+    ORDER BY d.date_prevue DESC
+@@ -52,7 +59,7 @@
+     for (const pr of proches) {
+       try {
+         const { rows } = await pool.query(DOSES, [
+-          pr.patient_id, FUSEAU, pr.repondu_le, delaiMin(), pr.seuil,
++          pr.patient_id, FUSEAU, pr.repondu_le, delaiMin(), pr.seuil, pr.derniere_alerte_le,
+         ]);
+         if (rows.length < pr.seuil || rows.some((d) => d.pris)) continue;
+         await sendMail({
+diff -ruN --strip-trailing-cr -x node_modules -x coverage -x uploads -x .expo /tmp/orig/DevOps-MiniProject-develop/backend/tests/aidantsPartage.test.js ./backend/tests/aidantsPartage.test.js
+--- /tmp/orig/DevOps-MiniProject-develop/backend/tests/aidantsPartage.test.js	1970-01-01 00:00:00.000000000 +0000
++++ ./backend/tests/aidantsPartage.test.js	2026-12-25 19:01:59.497071509 +0000
+@@ -0,0 +1,84 @@
++jest.mock('../src/db', () => ({ query: jest.fn(), connect: jest.fn() }));
++jest.mock('../src/lib/mailer', () => ({ sendMail: jest.fn() }));
++process.env.JWT_SECRET = 'secret-test';
++
++const request = require('supertest');
++const jwt = require('jsonwebtoken');
++const app = require('../src/app');
++const pool = require('../src/db');
++const { sendMail } = require('../src/lib/mailer');
++
++const auth = `Bearer ${jwt.sign({ sub: 'u1', role: 'PATIENT' }, process.env.JWT_SECRET)}`;
++const ID = '11111111-1111-4111-8111-111111111111';
++const moi = { patient_id: 'p1', prenom: 'Ali', email: 'ali@t.dz', partage_proches: true };
++const client = { query: jest.fn(), release: jest.fn() };
++
++beforeEach(() => {
++  jest.resetAllMocks();
++  pool.connect.mockResolvedValue(client);
++});
++
++// Ordre des requêtes : BEGIN, fiche, aidants, insertion, COMMIT/ROLLBACK
++const preparer = ({ fiche = moi, aidants = [{ contact: 's@t.dz' }], insere = 1 } = {}) =>
++  client.query
++    .mockResolvedValueOnce({})
++    .mockResolvedValueOnce({ rows: fiche ? [fiche] : [] })
++    .mockResolvedValueOnce({ rows: aidants, rowCount: aidants.length })
++    .mockResolvedValueOnce({ rowCount: insere })
++    .mockResolvedValue({});
++
++const envoyer = (body = { id: ID, contenu: 'salut' }) =>
++  request(app).post('/aidants/messages').set('Authorization', auth).send(body);
++
++test('GET /aidants/partage : faux par défaut', async () => {
++  pool.query.mockResolvedValue({ rows: [] });
++  const res = await request(app).get('/aidants/partage').set('Authorization', auth);
++  expect(res.body).toEqual({ partage: false });
++});
++
++test('PUT /aidants/partage : coupe l’alerte', async () => {
++  pool.query.mockResolvedValue({ rows: [] });
++  const res = await request(app).put('/aidants/partage').set('Authorization', auth).send({ partage: false });
++  expect(res.status).toBe(200);
++  expect(pool.query.mock.calls[0][1]).toEqual(['u1', false]);
++});
++
++test('PUT /aidants/partage : valeur invalide', async () => {
++  const res = await request(app).put('/aidants/partage').set('Authorization', auth).send({ partage: 'non' });
++  expect(res.status).toBe(400);
++});
++
++test('message envoyé aux aidants acceptés', async () => {
++  preparer();
++  const res = await envoyer();
++  expect(res.status).toBe(201);
++  expect(sendMail).toHaveBeenCalledWith(expect.objectContaining({ bcc: ['s@t.dz'] }));
++});
++
++test('même id : pas de second e-mail', async () => {
++  preparer({ insere: 0 });
++  const res = await envoyer();
++  expect(res.status).toBe(200);
++  expect(sendMail).not.toHaveBeenCalled();
++});
++
++test.each([
++  ['fiche absente', { fiche: null }, 404],
++  ['partage coupé', { fiche: { ...moi, partage_proches: false } }, 409],
++  ['aucun aidant', { aidants: [] }, 409],
++])('message refusé : %s', async (_, cas, statut) => {
++  preparer(cas);
++  expect((await envoyer()).status).toBe(statut);
++  expect(sendMail).not.toHaveBeenCalled();
++});
++
++test('message vide : 400', async () => {
++  expect((await envoyer({ id: ID, contenu: ' ' })).status).toBe(400);
++});
++
++test('échec SMTP : 502 et ROLLBACK', async () => {
++  preparer();
++  sendMail.mockRejectedValue(new Error('smtp'));
++  expect((await envoyer()).status).toBe(502);
++  expect(client.query).toHaveBeenCalledWith('ROLLBACK');
++});
+diff -ruN --strip-trailing-cr -x node_modules -x coverage -x uploads -x .expo /tmp/orig/DevOps-MiniProject-develop/backend/tests/alertes.test.js ./backend/tests/alertes.test.js
+--- /tmp/orig/DevOps-MiniProject-develop/backend/tests/alertes.test.js	2026-12-24 20:16:23.000000000 +0000
++++ ./backend/tests/alertes.test.js	2026-12-25 19:01:59.494449834 +0000
+@@ -46,3 +46,22 @@
+   const resultats = await Promise.all([verifierAlertes(), verifierAlertes()]);
+   expect(resultats).toEqual([1, 0]);
+ });
++
++test('les doses déjà signalées ne sont pas recomptées après une alerte', async () => {
++  const derniere = new Date('2026-12-20T10:00:00Z');
++  pool.query
++    .mockResolvedValueOnce({ rows: [{ ...proche, derniere_alerte_le: derniere }] })
++    .mockResolvedValueOnce({ rows: [] });
++  await expect(verifierAlertes()).resolves.toBe(0);
++  const [sql, params] = pool.query.mock.calls[1];
++  expect(sql).toContain('d.date_prevue > $6');
++  expect(params[5]).toBe(derniere);
++});
++
++test('la fréquence du traitement est respectée', async () => {
++  preparer([]);
++  await verifierAlertes();
++  const sql = pool.query.mock.calls[1][0];
++  expect(sql).toContain("WHEN '1 jour sur 2' THEN 2");
++  expect(sql).toContain("WHEN 'Chaque semaine' THEN 7");
++});
+diff -ruN --strip-trailing-cr -x node_modules -x coverage -x uploads -x .expo /tmp/orig/DevOps-MiniProject-develop/backend/tests/sanity.test.js ./backend/tests/sanity.test.js
+--- /tmp/orig/DevOps-MiniProject-develop/backend/tests/sanity.test.js	2026-12-24 20:16:23.000000000 +0000
++++ ./backend/tests/sanity.test.js	1970-01-01 00:00:00.000000000 +0000
+@@ -1,3 +0,0 @@
+-test('la CI backend exécute bien les tests', () => {
+-  expect(1 + 1).toBe(2);
+-});
+diff -ruN --strip-trailing-cr -x node_modules -x coverage -x uploads -x .expo /tmp/orig/DevOps-MiniProject-develop/db/schema_postgresql.sql ./db/schema_postgresql.sql
+--- /tmp/orig/DevOps-MiniProject-develop/db/schema_postgresql.sql	2026-12-24 20:16:23.000000000 +0000
++++ ./db/schema_postgresql.sql	2026-12-25 19:01:59.491222745 +0000
+@@ -109,6 +109,15 @@
+     repondu_le TIMESTAMPTZ,
+     derniere_alerte_le TIMESTAMPTZ
+ );
++
++-- Messages envoyés par le patient à ses aidants (l'id vient de l'appli : pas de double envoi)
++CREATE TABLE message_aidant (
++    id         UUID PRIMARY KEY,
++    patient_id UUID NOT NULL REFERENCES patient(id) ON DELETE CASCADE,
++    contenu    TEXT NOT NULL,
++    envoye_le  TIMESTAMPTZ NOT NULL DEFAULT now()
++);
++
+ -- ---------------------------------------------------------------------
+ --  3. Médecins, rendez-vous, notes
+ -- ---------------------------------------------------------------------
+diff -ruN --strip-trailing-cr -x node_modules -x coverage -x uploads -x .expo /tmp/orig/DevOps-MiniProject-develop/docs/ci-cd.md ./docs/ci-cd.md
+--- /tmp/orig/DevOps-MiniProject-develop/docs/ci-cd.md	2026-12-24 20:16:23.000000000 +0000
++++ ./docs/ci-cd.md	2026-12-25 19:02:36.856955046 +0000
+@@ -15,7 +15,7 @@
+ **CI backend** (`.github/workflows/ci.yml`)
+ 1. `npm ci` : installation reproductible
+ 2. `npm run lint` : ESLint
+-3. `npm test` : Jest + Supertest (13 suites, 207 tests : authentification, isolation des rôles, rendez-vous, prises, rapport, export, validation, santé de l'API)
++3. `npm test` : Jest + Supertest (22 suites, 506 tests, détails dans `docs/tests.md`)
+ 4. `npm audit --audit-level=high` : dépendances vulnérables
+ 5. `docker build` : l'image se construit (job `docker`, uniquement si les tests passent)
+ 
+@@ -48,9 +48,5 @@
+ 
+ ## Limites connues (à compléter)
+ - Hébergeur de staging/production : à choisir, le déploiement est prêt à recevoir un deploy hook.
+-- Couverture de tests : seuils minimaux définis dans `backend/jest.config.js` (50 % instructions et lignes, 34 % branches, 41 % fonctions). `npm test` échoue en dessous de ces seuils, donc la CI aussi. Les routes `traitements`, `ordonnances`, `medical`, `notes` et `aidants` restent peu testées.
+-
+-
+-- Couverture de tests : les seuils sont définis dans `backend/jest.config.js` (instructions 50 %, branches 34 %, fonctions 41 %, lignes 50 %) et la CI échoue s'ils ne sont pas atteints. La couverture reste faible sur plusieurs routes (`traitements`, `ordonnances`, `medical`, `notes`, `aidants`).
+-
++- Couverture de tests : seuils dans `backend/jest.config.js` (instructions 92 %, branches 86 %, fonctions 83 %, lignes 92 %). La base est simulée dans les tests.
+ - Sauvegardes PostgreSQL et outil de migrations : traités hors de ce lot.
+diff -ruN --strip-trailing-cr -x node_modules -x coverage -x uploads -x .expo /tmp/orig/DevOps-MiniProject-develop/docs/tests.md ./docs/tests.md
+--- /tmp/orig/DevOps-MiniProject-develop/docs/tests.md	2026-12-24 20:16:23.000000000 +0000
++++ ./docs/tests.md	2026-12-25 19:02:36.856690545 +0000
+@@ -12,7 +12,7 @@
+ 
+ ## Résultat actuel
+ 
+-**468 tests, 19 suites, tous verts.**
++**506 tests, 22 suites, tous verts.**
+ 
+ | Fichier | Tests | Contenu |
+ |---|---|---|
+@@ -33,7 +33,8 @@
+ | `profile.test.js` | 44 | lecture et mise à jour du profil : validation (prénom, nom, email, pseudo, téléphone, date), numéro enregistré au format `+213`, doublon `409`, `ROLLBACK` |
+ | `traitements.test.js` | 67 | traitements : création, liste, rappels, modification partielle, suppression, filtre PATIENT / AIDANT |
+ | `app.test.js`, `health.test.js` | 20 | application et sonde `/health` |
+-| `sanity.test.js` | 1 | vérifie que la CI exécute bien les tests |
++| `alertes.test.js` | 7 | alertes d'oublis répétés : seuil, pas de doublon, fréquence, échec d'envoi |
++| `aidantsPartage.test.js` | 10 | interrupteur de partage et messages aux aidants |
+ 
+ Les tests des routes vérifient les codes d'erreur, les paramètres envoyés à SQL, la présence de `BEGIN` / `COMMIT` / `ROLLBACK` et, pour les routes qui ouvrent une connexion dédiée, sa libération (`release`). Les envois d'e-mails (`nodemailer`) sont simulés. Les photos d'ordonnances sont écrites dans un dossier temporaire (`UPLOAD_DIR`) supprimé à la fin.
+ 
+@@ -50,12 +51,12 @@
+ 
+ Les seuils sont définis dans `backend/jest.config.js` (`coverageThreshold`). La CI échoue si la couverture passe en dessous, sans modifier `ci.yml` : elle lance `npm test`.
+ 
+-| Mesure | Seuil | Valeur au 20/12/2026 | Avant |
++| Mesure | Seuil | Valeur au 25/12/2026 | Avant |
+ |---|---|---|---|
+-| Instructions | 92 % | 95,3 % | 61,5 % |
+-| Branches | 86 % | 89,3 % | 49,1 % |
+-| Fonctions | 83 % | 87,2 % | 57,9 % |
+-| Lignes | 92 % | 95,7 % | 62,5 % |
++| Instructions | 92 % | 94,7 % | 61,5 % |
++| Branches | 86 % | 88,6 % | 49,1 % |
++| Fonctions | 83 % | 89,4 % | 57,9 % |
++| Lignes | 92 % | 95,0 % | 62,5 % |
+ 
+ Les seuils restent environ 3 points sous les valeurs mesurées : une baisse de couverture fait échouer la CI, une variation mineure non.
+ 
+@@ -76,4 +77,18 @@
+ - `src/lib/acces.js` n'est couvert qu'à 40 % : les routes `notes` et `ordonnances` le simulent (`jest.mock`). Le filtrage par espace (PATIENT / AIDANT) de ses requêtes n'est donc pas testé directement, contrairement à celui de `traitements.js`, qui a sa propre copie de la vérification.
+ - `src/db.js` (0 %) et le limiteur de débit (désactivé sous Jest) ne sont pas exercés.
+ - `auth.js` (89 %) garde des cas non testés : la validation `PATIENTS_INVALIDES` (inscription et `add-role`), un `401` dans `add-role` et les réponses `500`.
+-- Les tests de charge et de bout en bout (mobile vers API réelle) ne sont pas couverts.
+\ No newline at end of file
++- Les tests de charge et de bout en bout (mobile vers API réelle) ne sont pas couverts.
++
++## Scénarios manuels : alertes à l'aidant
++
++Préparation : `ALERTE_DELAI_MIN=1` dans `.env`, `docker compose up -d`, invitation acceptée par e-mail, interrupteur « Partage avec l'aidant » activé.
++
++| Scénario | Résultat attendu |
++|---|---|
++| Seuil 1, ne pas confirmer une prise | E-mail en quelques minutes |
++| Oublier encore une prise | Pas de 2e e-mail |
++| Confirmer une prise, puis en oublier une autre | Nouvel e-mail |
++| Seuil 2, confirmer une prise, puis en oublier une seule | Pas d'e-mail |
++| Couper l'alerte, oublier des prises | Pas d'e-mail |
++
++Remettre ensuite `ALERTE_DELAI_MIN=120`.

@@ -230,7 +230,7 @@ planifierRappels(trait);   // <- ajoute
   );
 
   const origine = (ordonnanceId: string) => {
-    if (horsLigne && liste.length === 0) return 'Origine indisponible hors ligne';
+    if (horsLigne && liste.length === 0) return 'Origine non disponible sans connexion';
     const o = liste.find((x) => x.id === ordonnanceId);
     return o ? `Ordonnance : ${o.titre || `du ${o.delivreeLe}`}` : 'Saisie manuelle';
   };

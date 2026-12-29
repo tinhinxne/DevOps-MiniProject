@@ -15,8 +15,9 @@ export type Reglages = {
   resume: boolean; // résumé quotidien (21:00)
   delai: number; // minutes entre deux relances (et durée d'un report)
   nb: number; // nombre total de rappels avant l'arrêt
+  rdv: boolean; // rappels de rendez-vous
 };
-export const REGLAGES_DEFAUT: Reglages = { rappels: true, son: true, resume: false, delai: 10, nb: 3 };
+export const REGLAGES_DEFAUT: Reglages = { rappels: true, son: true, resume: false, delai: 10, nb: 3, rdv: true };
 
 export type StatutSaisi = 'PRIS' | 'OUBLIE' | 'REPORTE';
 type Entree = { statut: StatutSaisi; jour: string; le: string; reporteJusqua?: string };
@@ -193,12 +194,11 @@ export async function initNotifications() {
 
   if (Platform.OS === 'android') {
     try {
-      await Notifications.setNotificationChannelAsync('rappels', {
+      await Notifications.setNotificationChannelAsync('rappels-v2', {
         name: 'Rappels de prise',
         // eslint-disable-next-line import/namespace
         importance: Notifications.AndroidImportance.MAX,
         vibrationPattern: [0, 250, 250, 250],
-        sound: 'default',
       });
     } catch (e) {
       console.log('Canal "rappels" indisponible', e);
@@ -256,7 +256,7 @@ async function planifier(traitements: TraitementApi[]) {
     if (!reglages.rappels && !reglages.resume) return;
     if (!(await permissionOk())) return;
 
-    const channelId = reglages.son ? 'rappels' : 'rappels-silencieux';
+    const channelId = reglages.son ? 'rappels-v2' : 'rappels-silencieux';
     const maintenant = new Date();
     let compteur = 0;
 
@@ -338,6 +338,9 @@ async function planifierRdv(rdvs: RdvRappel[]) {
     // En espace aidant, les rendez-vous sont ceux du patient choisi : on le nomme
     const suivi = (await getMode()) === 'aidant' ? await getSelectedPatient() : null;
     const maintenant = new Date();
+    const { reglages } = await lire();
+    if (!reglages.rdv) return;
+    const channelId = reglages.son ? 'rappels-v2' : 'rappels-silencieux';
     for (const r of rdvs) {
       if (!r.rappelLe) continue;
       const quand = new Date(r.rappelLe);
@@ -348,11 +351,11 @@ async function planifierRdv(rdvs: RdvRappel[]) {
         content: {
           title: suivi ? `Rendez-vous de ${suivi.prenom}` : 'Rappel de rendez-vous',
           body: `${r.medecin} · ${ymdLocal(rdv)} à ${hhmm(rdv)}`,
-          sound: true,
+          sound: reglages.son,
           data: { rdvId: r.id },
         },
         // eslint-disable-next-line import/namespace
-        trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: quand, channelId: 'rappels' },
+        trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: quand, channelId },
       });
     }
   } catch (e) {

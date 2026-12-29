@@ -45,6 +45,35 @@ router.get('/', async (req, res) => {
     fail(res, 500, 'ERREUR_SERVEUR', 'Erreur serveur');
   }
 });
+// GET /profile/photo
+router.get('/photo', async (req, res) => {
+  try {
+    const { rows } = await pool.query('SELECT photo_profil FROM utilisateur WHERE id = $1', [req.userId]);
+    res.json({ photo: rows[0]?.photo_profil ?? null });
+  } catch (err) {
+    console.error('get photo error:', err.message);
+    fail(res, 500, 'ERREUR_SERVEUR', 'Erreur serveur');
+  }
+});
+
+// PUT /profile/photo : { photo: "data:image/jpeg;base64,..." } ou { photo: null } pour supprimer
+router.put('/photo', async (req, res) => {
+  const photo = req.body?.photo ?? null;
+  const valide =
+    photo === null ||
+    (typeof photo === 'string' &&
+      photo.length <= 3_000_000 &&
+      /^data:image\/(jpeg|png);base64,[A-Za-z0-9+/]+={0,2}$/.test(photo));
+  if (!valide) return fail(res, 400, 'PHOTO_INVALIDE', 'Photo invalide ou trop volumineuse');
+  try {
+    await pool.query('UPDATE utilisateur SET photo_profil = $2 WHERE id = $1', [req.userId, photo]);
+    res.json({ photo });
+  } catch (err) {
+    console.error('update photo error:', err.message);
+    fail(res, 500, 'ERREUR_SERVEUR', 'Erreur serveur');
+  }
+});
+
 // GET /profile/export : télécharge MES données (fichier JSON), pour l'espace actif du token.
 router.get('/export', exportLimiter, async (req, res) => {
   try {

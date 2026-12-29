@@ -41,11 +41,11 @@ export function BandeauSync() {
 
   const abandonner = (op: OperationErreur) =>
     Alert.alert(
-      'Abandonner cette modification ?',
-      `${op.libelle}\n\nElle sera supprimée de ce téléphone et ne sera jamais envoyée.`,
+      'Supprimer cette modification ?',
+      `${op.libelle}\n\nElle sera définitivement perdue.`,
       [
         { text: 'Annuler', style: 'cancel' },
-        { text: 'Abandonner', style: 'destructive', onPress: () => void abandonnerOperation(op.id) },
+        { text: 'Supprimer', style: 'destructive', onPress: () => void abandonnerOperation(op.id) },
       ],
     );
 
@@ -53,10 +53,10 @@ export function BandeauSync() {
     <View style={styles.box}>
       <Pressable onPress={() => setOuvert((o) => !o)} accessibilityRole="button">
         <Text style={styles.titre}>
-          {ops.length === 1 ? '1 élément non synchronisé' : `${ops.length} éléments non synchronisés`}
+          {ops.length === 1 ? '1 modification non enregistrée' : `${ops.length} modifications non enregistrées`}
           {ouvert ? '  ▲' : '  ▼'}
         </Text>
-        <Text style={styles.sous}>Le serveur a refusé certaines modifications faites hors ligne.</Text>
+        <Text style={styles.sous}>Touchez ici pour réessayer ou les supprimer.</Text>
       </Pressable>
 
       {ouvert && (
@@ -65,7 +65,7 @@ export function BandeauSync() {
             <View key={op.id} style={styles.ligne}>
               <Text style={styles.libelle}>{op.libelle}</Text>
               <Pressable onPress={() => abandonner(op)} accessibilityRole="button">
-                <Text style={styles.lien}>Abandonner</Text>
+                <Text style={styles.lien}>Supprimer</Text>
               </Pressable>
             </View>
           ))}

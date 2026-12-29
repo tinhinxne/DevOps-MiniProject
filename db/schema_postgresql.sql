@@ -109,6 +109,15 @@ CREATE TABLE proche_notifie (
     repondu_le TIMESTAMPTZ,
     derniere_alerte_le TIMESTAMPTZ
 );
+
+-- Messages envoyés par le patient à ses aidants (l'id vient de l'appli : pas de double envoi)
+CREATE TABLE message_aidant (
+    id         UUID PRIMARY KEY,
+    patient_id UUID NOT NULL REFERENCES patient(id) ON DELETE CASCADE,
+    contenu    TEXT NOT NULL,
+    envoye_le  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- ---------------------------------------------------------------------
 --  3. Médecins, rendez-vous, notes
 -- ---------------------------------------------------------------------
@@ -249,3 +258,5 @@ CREATE INDEX idx_rappel_traitement      ON rappel(traitement_id);
 CREATE INDEX idx_prise_traitement_date  ON prise(traitement_id, date_prevue);
 CREATE INDEX idx_prise_statut           ON prise(statut);
 CREATE INDEX idx_notification_patient   ON notification(patient_id, date_envoi);
+-- Photo de profil (data URI base64)
+ALTER TABLE utilisateur ADD COLUMN IF NOT EXISTS photo_profil TEXT;

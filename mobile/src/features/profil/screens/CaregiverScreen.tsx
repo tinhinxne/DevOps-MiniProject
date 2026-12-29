@@ -6,6 +6,8 @@ import type { Href } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { changerSeuil, getAidants, retirerAidant, type Aidant } from '@/utils/compte';
 import { colors, spacing } from '@/theme';
+import { alerterErreur } from '@/utils/erreurs';
+import MessageAidant from '../components/MessageAidant';
 import { SubPageHeader } from '../../../components/SubPageHeader';
 import { Stepper } from '../../../components/Stepper';
 
@@ -35,19 +37,13 @@ export default function CaregiverScreen() {
 const [aidants, setAidants] = useState<Aidant[]>([]);
 const [threshold, setThreshold] = useState(3);
 
-const erreur = (e: unknown) => {
-  const msg = e instanceof Error ? e.message : 'Réessayez.';
-  if (Platform.OS === 'web') window.alert(msg);
-  else Alert.alert('Erreur', msg);
-};
-
 const charger = useCallback(async () => {
   try {
     const data = await getAidants();
     setAidants(data.aidants);
     setThreshold(data.seuil);
   } catch (e) {
-    erreur(e);
+    alerterErreur(e);
   }
 }, []);
 
@@ -58,7 +54,7 @@ const onThreshold = async (v: number) => {
   try {
     await changerSeuil(v);
   } catch (e) {
-    erreur(e);
+    alerterErreur(e);
     charger();
   }
 };
@@ -69,7 +65,7 @@ const onRemove = (a: Aidant) => {
       await retirerAidant(a.id);
       await charger();
     } catch (e) {
-      erreur(e);
+      alerterErreur(e);
     }
   };
   const message = `${a.prenom} ne recevra plus vos alertes.`;
@@ -148,6 +144,10 @@ const onRemove = (a: Aidant) => {
         </View>
         <Stepper value={threshold} min={1} max={10} onChange={onThreshold} />
       </View>
+      {/* Message à l'aidant : gardé sur le téléphone s'il n'y a pas de connexion */}
+      <Text style={styles.sectionTitle}>LUI ÉCRIRE</Text>
+      <MessageAidant />
+
       {/* Actions en bas d'écran */}
       <View style={styles.spacer} />
 

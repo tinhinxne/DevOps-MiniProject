@@ -17,7 +17,7 @@ import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { colors, spacing } from '@/theme';
-import { ApiError, getMyProfile, updateMyProfile } from '@/utils/api';
+import { ApiError, getMyProfile, getProfilePhoto, updateMyProfile, updateProfilePhoto } from '@/utils/api';
 
 import {
   filtrerLettres,
@@ -106,7 +106,24 @@ export default function PersonalInfoScreen() {
     };
   }, []);
 
-  // --- Photo (reste locale pour l'instant) ---
+  // --- Photo (enregistrée sur le serveur dès qu'elle est choisie) ---
+  useEffect(() => {
+    getProfilePhoto()
+      .then(setPhotoUri)
+      .catch(() => setError('La photo n\u2019a pas pu être chargée.'));
+  }, []);
+
+  const savePhoto = async (photo: string | null) => {
+    const ancienne = photoUri;
+    setPhotoUri(photo);
+    try {
+      await updateProfilePhoto(photo);
+    } catch (e) {
+      setPhotoUri(ancienne);
+      Alert.alert('Photo non enregistrée', e instanceof ApiError ? e.message : 'Réessayez.');
+    }
+  };
+
   const pickFromLibrary = async () => {
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!perm.granted) {
@@ -117,9 +134,10 @@ export default function PersonalInfoScreen() {
       mediaTypes: ['images'],
       allowsEditing: true,
       aspect: [1, 1],
-      quality: 0.7,
+      quality: 0.3,
+      base64: true,
     });
-    if (!res.canceled) setPhotoUri(res.assets[0].uri);
+    if (!res.canceled) savePhoto(`data:image/jpeg;base64,${res.assets[0].base64}`);
   };
 
   const takePhoto = async () => {
@@ -131,9 +149,10 @@ export default function PersonalInfoScreen() {
     const res = await ImagePicker.launchCameraAsync({
       allowsEditing: true,
       aspect: [1, 1],
-      quality: 0.7,
+      quality: 0.3,
+      base64: true,
     });
-    if (!res.canceled) setPhotoUri(res.assets[0].uri);
+    if (!res.canceled) savePhoto(`data:image/jpeg;base64,${res.assets[0].base64}`);
   };
 
   const onEditPhoto = () => {
@@ -142,7 +161,7 @@ export default function PersonalInfoScreen() {
       { text: 'Prendre une photo', onPress: takePhoto },
     ];
     if (photoUri) {
-      options.push({ text: 'Supprimer la photo', style: 'destructive', onPress: () => setPhotoUri(null) });
+      options.push({ text: 'Supprimer la photo', style: 'destructive', onPress: () => savePhoto(null) });
     }
     options.push({ text: 'Annuler', style: 'cancel' });
     Alert.alert('Photo de profil', undefined, options);
