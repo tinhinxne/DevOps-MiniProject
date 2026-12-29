@@ -9,6 +9,22 @@
 
 Aucun push direct : tout passe par une Pull Request vers `develop`. Les vérifications « CI backend / backend » et « CI mobile / mobile » sont **obligatoires** avant fusion (protection de branche GitHub).
 
+## Hébergement
+
+| Environnement | Backend (Render, plan Free) | Base de données (Neon) | Adresse |
+|---|---|---|---|
+| Staging | `medtrack-staging` (image `:develop`) | `medtrack-staging` | https://medtrack-staging-cpww.onrender.com |
+| Production | `medtrack-production` (image `:latest`) | `medtrack-production` | https://medtrack-production.onrender.com |
+
+La route `/health` vérifie que l'API répond et que la base est joignable.
+
+### Migrations
+Les changements de schéma sont dans `backend/migrations` (outil `node-pg-migrate`). Ils ne sont **pas** appliqués automatiquement au déploiement : les lancer avant de fusionner, depuis `backend/`, avec `DATABASE_URL` pointant vers la base voulue :
+
+```
+npx node-pg-migrate up
+```
+
 ## Pipeline d'intégration continue (CI)
 Déclenchée sur chaque Pull Request et chaque push vers `develop` et `main`.
 
@@ -29,10 +45,20 @@ Déclenchée sur chaque Pull Request et chaque push vers `develop` et `main`.
 `.github/workflows/cd.yml`, déclenché par un push sur `develop` ou `main` qui touche `backend/`, ou manuellement.
 
 1. **publish** : construit l'image du backend et la publie sur GitHub Container Registry (`ghcr.io/tinhinxne/devops-miniproject-backend`) avec le `GITHUB_TOKEN` du dépôt, sans secret à créer. Tags : `sha-<commit>` toujours, `develop` pour la branche develop, `latest` pour main.
-2. **deploy** : environnement GitHub `staging` (branche develop) ou `production` (branche main). Le déploiement appelle l'URL du secret `DEPLOY_HOOK_URL` de l'environnement. Sans ce secret, l'étape est ignorée sans erreur.
+2. **deploy** : environnement GitHub `staging` (branche develop) ou `production` (branche main). Le déploiement appelle l'URL du secret `DEPLOY_HOOK_URL` de l'environnement. Sans ce secret, l'étape est ignorée sans erreur. Le déploiement en production demande une validation manuelle (*Review deployments*).
+
+L'image est aussi publiée sur Docker Hub (`tchinane/devops-miniproject`). Un tag Git `v*` (ex. `v1.0`) publie une image versionnée, sans déploiement.
 
 ## Build mobile
 Dans `mobile.yml`, le job `eas-build` produit un APK de test (profil `preview` de `mobile/eas.json`) avec Expo Application Services. Il s'exécute sur `main` ou à la demande (onglet Actions, « Run workflow »), après la réussite du job de tests, et uniquement si le secret `EXPO_TOKEN` existe.
+
+L'APK de production est construit à la demande, depuis `mobile/` :
+
+```
+npx eas-cli build --platform android --profile production
+```
+
+Le profil `preview` pointe vers le staging, le profil `production` vers la production.
 
 ## Données sensibles
 - `.env` n'est jamais versionné ; seuls les fichiers `.env.example` (valeurs factices) le sont.
@@ -41,12 +67,14 @@ Dans `mobile.yml`, le job `eas-build` produit un APK de test (profil `preview` d
 
 ## Prérequis de configuration (propriétaire du dépôt)
 - [ ] Secret `EXPO_TOKEN` (Settings → Secrets and variables → Actions)
-- [ ] Environnements `staging` et `production` (Settings → Environments), avec le secret `DEPLOY_HOOK_URL` de chacun
-- [ ] Premier build EAS en local pour générer la clé de signature Android
-- [ ] Paquet GHCR rendu public si l'hébergeur doit le télécharger sans identifiants
-- [ ] Protection de `main` (identique à `develop`)
+- [x] Environnements `staging` et `production` (Settings → Environments), avec le secret `DEPLOY_HOOK_URL` de chacun
+- [x] Premier build EAS en local pour générer la clé de signature Android
+- [x] Paquet GHCR rendu public si l'hébergeur doit le télécharger sans identifiants
+- [x] Protection de `main` (identique à `develop`)
 
-## Limites connues (à compléter)
-- Hébergeur de staging/production : à choisir, le déploiement est prêt à recevoir un deploy hook.
-- Couverture de tests : seuils dans `backend/jest.config.js` (instructions 92 %, branches 86 %, fonctions 83 %, lignes 92 %). La base est simulée dans les tests.
-- Sauvegardes PostgreSQL et outil de migrations : traités hors de ce lot.
+## Limites connues
+- Render Free bloque les ports SMTP (25, 465, 587) : les e-mails (mot de passe oublié, invitations) ne partent pas en ligne.
+- Render Free met le service en veille après inactivité : la première requête peut prendre environ une minute.
+- Les photos envoyées (`backend/uploads/`) sont stockées sur le disque du service et perdues à chaque redéploiement.
+- Sauvegardes PostgreSQL : manuelles, avec `scripts/backup-postgres.sh`.
+- Couverture de tests : seuils dans `backend/jest.config.js`. La base est simulée dans les tests.
