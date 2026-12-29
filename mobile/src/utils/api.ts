@@ -612,3 +612,16 @@ export async function posterMessageAidant(id: string, contenu: string): Promise<
     method: 'POST', headers: await authHeaders(), body: JSON.stringify({ id, contenu }),
   });
 }
+
+export async function getProfilePhoto(): Promise<string | null> {
+  const data = await apiFetch('/profile/photo', { headers: await authHeaders() });
+  return data.photo;
+}
+
+export async function updateProfilePhoto(photo: string | null): Promise<void> {
+  await apiFetch('/profile/photo', {
+    method: 'PUT',
+    headers: await authHeaders(),
+    body: JSON.stringify({ photo }),
+  });
+}

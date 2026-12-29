@@ -258,3 +258,5 @@ CREATE INDEX idx_rappel_traitement      ON rappel(traitement_id);
 CREATE INDEX idx_prise_traitement_date  ON prise(traitement_id, date_prevue);
 CREATE INDEX idx_prise_statut           ON prise(statut);
 CREATE INDEX idx_notification_patient   ON notification(patient_id, date_envoi);
+-- Photo de profil (data URI base64)
+ALTER TABLE utilisateur ADD COLUMN IF NOT EXISTS photo_profil TEXT;

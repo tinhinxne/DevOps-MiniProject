@@ -1,4 +1,4 @@
-import { StyleSheet, Text, View } from 'react-native';
+import { Image, StyleSheet, Text, View } from 'react-native';
 
 import { colors, fontSize, radius, spacing } from '@/theme';
 import type { UserProfile } from '../features/profil/types';
@@ -15,7 +15,11 @@ export function UserCard({ profile }: Props) {
   return (
     <View style={styles.card}>
       <View style={styles.avatar}>
-        <Text style={styles.initials}>{getInitials(profile.firstName, profile.lastName)}</Text>
+        {profile.photo ? (
+          <Image source={{ uri: profile.photo }} style={styles.photo} />
+        ) : (
+          <Text style={styles.initials}>{getInitials(profile.firstName, profile.lastName)}</Text>
+        )}
       </View>
       <Text style={styles.name}>
         {profile.firstName} {profile.lastName}
@@ -43,6 +47,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginBottom: spacing.sm,
   },
+  photo: { width: 64, height: 64, borderRadius: radius.pill },
   initials: { fontSize: fontSize.lg, fontWeight: '700', color: colors.patient },
   name: { fontSize: fontSize.md, fontWeight: '700', color: colors.text },
   email: { fontSize: fontSize.sm, color: colors.textMuted },
