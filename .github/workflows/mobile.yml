@@ -29,42 +29,44 @@ jobs:
 
   eas-build:
     needs: mobile
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: write
     defaults:
       run:
         working-directory: mobile
     steps:
       - uses: actions/checkout@v4
 
-      - name: Vérifier EXPO_TOKEN
-        id: token
-        env:
-          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
-        run: |
-          if [ -z "$EXPO_TOKEN" ]; then
-            echo "EXPO_TOKEN absent : build EAS ignoré."
-            echo "present=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "present=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - if: steps.token.outputs.present == 'true'
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 24.14.0
           cache: npm
           cache-dependency-path: mobile/package-lock.json
 
-      - if: steps.token.outputs.present == 'true'
-        uses: expo/expo-github-action@v8
+      - uses: expo/expo-github-action@v8
         with:
           eas-version: latest
           token: ${{ secrets.EXPO_TOKEN }}
 
-      - if: steps.token.outputs.present == 'true'
-        run: npm ci
+      - run: npm ci
 
-      # --no-wait : la CI n'attend pas la file d'attente EAS ; le lien du build apparaît dans les logs
-      - if: steps.token.outputs.present == 'true'
-        run: eas build --platform android --profile preview --non-interactive --no-wait
+      - name: Construire l'APK de production
+        run: eas build --platform android --profile production --non-interactive --wait --json > build.json
+
+      - name: Télécharger l'APK
+        run: |
+          URL=$(jq -r '.[0].artifacts.applicationArchiveUrl // .[0].artifacts.buildUrl' build.json)
+          curl --fail --location --output medtrack.apk "$URL"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: medtrack-apk
+          path: mobile/medtrack.apk
+
+      - name: Publier dans une Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "apk-$GITHUB_RUN_NUMBER" medtrack.apk --target "$GITHUB_SHA" --title "MedTrack APK $GITHUB_RUN_NUMBER" --notes "APK de production, commit $GITHUB_SHA" --latest
