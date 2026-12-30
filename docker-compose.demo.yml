@@ -14,10 +14,8 @@ services:
       retries: 30
 
   backend:
-    # Même image que celle publiée par la CD (.github/workflows/cd.yml) sur GHCR.
-    # Tags disponibles : develop, latest (main), sha-<commit>, v* (tags de version).
-    # Pour figer une version : BACKEND_IMAGE=ghcr.io/tinhinxne/devops-miniproject-backend:sha-abc1234
-    image: ${BACKEND_IMAGE:-ghcr.io/tinhinxne/devops-miniproject-backend:develop}
+    # Image publiee sur Docker Hub par la CD (.github/workflows/cd.yml)
+    image: ${BACKEND_IMAGE:-tchinane/devops-miniproject:v1.1}
     depends_on:
       db:
         condition: service_healthy
@@ -25,6 +23,10 @@ services:
       DATABASE_URL: postgres://${DB_USER}:${DB_PASSWORD}@db:5432/medtrack
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET manquant}
       PORT: 3000
+      # Facultatif : seulement pour les e-mails
+      MAIL_USER: ${MAIL_USER:-}
+      MAIL_PASS: ${MAIL_PASS:-}
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:3000}
     ports:
       - "3000:3000"
     healthcheck:
